@@ -1,0 +1,3994 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Molekuelbaukasten</title>
+<style>
+/* Helles Schema und grosse Schrift: das Ding wird im Hoersaal an die Wand geworfen. */
+* { box-sizing: border-box; }
+html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px; color: #1a1a1a; background: #f4f4f4;
+    overflow: hidden;
+}
+button, select, input { font-family: inherit; font-size: inherit; }
+
+#app { display: flex; flex-direction: column; height: 100%; }
+
+/* ---- Werkzeugleiste ---- */
+#werkzeugleiste {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 12px; background: #fff; border-bottom: 1px solid #c8c8c8;
+}
+#werkzeugleiste .gruppe { display: flex; gap: 4px; }
+#werkzeugleiste .trenner { width: 1px; height: 26px; background: #d0d0d0; margin: 0 4px; }
+.wkz {
+    padding: 7px 14px; border: 1px solid #bbb; background: #fafafa;
+    border-radius: 5px; cursor: pointer;
+}
+.wkz:hover { background: #eee; }
+.wkz.aktiv { background: #2c6fb5; border-color: #2c6fb5; color: #fff; }
+.wkz:disabled { opacity: .45; cursor: default; }
+label.schalter { display: flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+#titel { font-weight: 600; margin-right: 6px; white-space: nowrap; }
+
+/* ---- Hauptbereich ---- */
+#mitte { flex: 1; display: flex; min-height: 0; }
+#ansicht { flex: 1; position: relative; min-width: 0; background: #e8ecf0; }
+/* touch-action: none ist auf dem Tablet Pflicht. Ohne das deutet Safari jede
+   Beruehrung der Flaeche als Scrollen oder Zoomen, bricht die Zeigerfolge mit
+   pointercancel ab - und es kommt nie ein pointerup an, mit dem sich ein Atom
+   setzen liesse. -webkit-touch-callout verhindert zusaetzlich, dass beim langen
+   Druecken das iOS-Auswahlmenue aufklappt. */
+#ansicht canvas {
+    display: block;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* Finger sind ungenauer als Mauszeiger: auf Tablets werden die Zellen des
+   Periodensystems und die Knoepfe groesser. */
+@media (pointer: coarse) {
+    .el { min-height: 36px; }
+    .el .sym { font-size: 13px; }
+    .wkz, .knopfreihe button { padding: 11px 16px; }
+}
+
+/* Hinweis, solange nichts da ist */
+#leerhinweis {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    text-align: center; color: #7a8894; pointer-events: none; line-height: 1.7;
+}
+#leerhinweis b { color: #55606b; }
+
+#seitenleiste {
+    width: 480px; flex-shrink: 0; overflow-y: auto;
+    background: #fff; border-left: 1px solid #c8c8c8; padding: 10px;
+}
+.block { margin-bottom: 14px; }
+.block > h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: #6b7680; margin: 0 0 6px 0; font-weight: 700;
+}
+
+/* ---- Periodensystem: 18 Spalten, 7 Perioden, f-Block als zwei Extrazeilen ---- */
+#pse { display: grid; grid-template-columns: repeat(18, 1fr); gap: 2px; }
+#pse .luecke { grid-column: 1 / -1; height: 6px; }
+/* Etwas hoeher als breit: darueber passt die Ordnungszahl, darunter der
+   Farbbalken, ohne dass sich beides mit dem Symbol ins Gehege kommt. */
+.el {
+    position: relative; aspect-ratio: 5 / 6; min-width: 0; min-height: 26px;
+    border: 1px solid #cfd5da; border-radius: 3px; background: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    cursor: pointer; padding: 1px 0 4px 0; overflow: hidden; line-height: 1;
+}
+.el:hover { border-color: #2c6fb5; z-index: 2; }
+.el .sym { font-size: 11px; font-weight: 700; letter-spacing: -.02em; }
+.el .ord { font-size: 7px; color: #98a1a9; margin-bottom: 1px; }
+/* Farbbalken = exakt die Kugelfarbe im 3D-Modell. Das ist die eigentliche Lernhilfe. */
+.el .balken { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
+.el.gewaehlt { border-color: #1a1a1a; border-width: 2px; background: #fff7d6; }
+
+/* ---- Felder ---- */
+.feldzeile { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.feldzeile label { width: 110px; color: #55606b; }
+.feldzeile input[type=number] { width: 70px; padding: 4px 6px; border: 1px solid #bbb; border-radius: 4px; }
+.knopfreihe { display: flex; gap: 6px; flex-wrap: wrap; }
+.knopfreihe button { flex: 1; min-width: 92px; padding: 8px 6px; border: 1px solid #bbb;
+    background: #fafafa; border-radius: 5px; cursor: pointer; }
+.knopfreihe button:hover { background: #eee; }
+button.haupt { background: #2c6fb5; border-color: #2c6fb5; color: #fff; font-weight: 600; }
+button.haupt:hover { background: #245e9c; }
+
+/* ---- Aufklappbare Abschnitte ---- */
+/* <details>/<summary> statt eigener Klappmechanik: das kann der Browser
+   bereits, inklusive Tastaturbedienung, und es bleibt ohne JavaScript nutzbar. */
+details.block > summary {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: #6b7680; font-weight: 700; cursor: pointer; padding: 3px 0;
+    list-style: none; display: flex; align-items: center; gap: 6px;
+}
+details.block > summary::-webkit-details-marker { display: none; }
+details.block > summary::before {
+    content: "\25B8"; display: inline-block; transition: transform .12s;
+    color: #9aa4ad; font-size: 11px;
+}
+details.block[open] > summary::before { transform: rotate(90deg); }
+details.block > summary:hover { color: #2c6fb5; }
+.hinweis { color: #7a8894; font-size: 13px; line-height: 1.5; margin: 4px 0 8px 0; }
+
+/* Die gewaehlten Atome als Kette, in der Reihenfolge des Anklickens */
+.kettchen { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.kettchen .glied {
+    display: flex; align-items: center; gap: 4px;
+    border: 1px solid #cfd5da; border-radius: 12px; padding: 2px 9px 2px 4px;
+    background: #fff; font-size: 13px;
+}
+.kettchen .nr {
+    background: #2c6fb5; color: #fff; border-radius: 50%;
+    width: 16px; height: 16px; font-size: 10px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+}
+.kettchen .punkt { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #0003; }
+
+/* Zwangsliste */
+.zwang {
+    display: flex; align-items: center; gap: 6px; padding: 5px 0;
+    border-bottom: 1px solid #eceff1; font-size: 13px;
+}
+.zwang .beschr { flex: 1; }
+.zwang input { width: 78px; padding: 3px 5px; border: 1px solid #bbb; border-radius: 4px; }
+.zwang button {
+    border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
+    cursor: pointer; padding: 2px 7px; color: #c0392b;
+}
+
+/* ---- Messetiketten ueber der Leinwand ---- */
+#etiketten { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#etiketten .etikett {
+    position: absolute; transform: translate(-50%, -50%);
+    background: rgba(255,255,255,.92); border: 1px solid #b9c2c9;
+    border-radius: 4px; padding: 1px 6px; font-size: 13px; font-weight: 600;
+    color: #1a1a1a; white-space: nowrap;
+}
+#etiketten .ziffer {
+    position: absolute; transform: translate(-50%, -50%);
+    background: #2c6fb5; color: #fff; border-radius: 50%;
+    width: 17px; height: 17px; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+}
+
+/* ---- Untere Schublade ---- */
+#schublade {
+    border-top: 1px solid #c8c8c8; background: #fff; flex-shrink: 0;
+    max-height: 46%; overflow-y: auto;
+}
+#schublade > summary {
+    padding: 7px 12px; cursor: pointer; font-weight: 600; font-size: 13px;
+    display: flex; gap: 12px; align-items: center; list-style: none;
+}
+#schublade > summary::-webkit-details-marker { display: none; }
+#schublade > summary::before { content: "\25B8"; color: #9aa4ad; transition: transform .12s; }
+#schublade[open] > summary::before { transform: rotate(90deg); }
+#schubladeInfo { color: #7a8894; font-weight: 400; }
+#schubladeInhalt { padding: 0 12px 12px 12px; }
+#graph { width: 100%; height: 240px; display: block; }
+#graphKnoepfe { margin: 8px 0; max-width: 560px; }
+#tabelle { max-height: 190px; overflow-y: auto; }
+#tabelle table { border-collapse: collapse; font-size: 12.5px; }
+#tabelle th, #tabelle td { padding: 2px 12px 2px 0; text-align: right; }
+#tabelle th { color: #6b7680; font-weight: 600; border-bottom: 1px solid #d8dde1; }
+#tabelle td.nk { color: #c0392b; }
+
+/* ---- Statuszeile ---- */
+#statuszeile {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 6px 12px; background: #fff; border-top: 1px solid #c8c8c8;
+    font-size: 13px; color: #55606b; min-height: 30px;
+}
+#summenformel { font-weight: 700; color: #1a1a1a; font-size: 15px; }
+#summenformel sub { font-size: .72em; }
+#meldung { margin-left: auto; }
+#meldung.fehler { color: #c0392b; font-weight: 600; }
+
+/* ---- Hilfe ---- */
+#hilfe {
+    position: absolute; inset: 0; background: rgba(0,0,0,.55);
+    display: none; align-items: center; justify-content: center; z-index: 10;
+}
+#hilfe.offen { display: flex; }
+#hilfe .kasten {
+    background: #fff; padding: 22px 26px; border-radius: 8px;
+    max-width: 560px; max-height: 80%; overflow-y: auto; line-height: 1.6;
+}
+#hilfe h3 { margin: 0 0 10px 0; }
+#hilfe table { border-collapse: collapse; width: 100%; }
+#hilfe td { padding: 3px 8px 3px 0; vertical-align: top; }
+#hilfe td:first-child { white-space: nowrap; font-weight: 600; width: 34%; }
+kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
+      border-radius: 3px; padding: 1px 5px; font-size: .88em; font-family: inherit; }
+
+/* Schmale Fenster: Seitenleiste wandert unter die Ansicht. */
+/* Schmale Fenster und Tablets im Hochformat: die Seitenleiste wandert unter
+   die Ansicht. Dabei muss die Reihenfolge getauscht werden - stuende das
+   Periodensystem weiter oben, laegen "Optimieren" und die Export-Knoepfe
+   unterhalb des sichtbaren Bereichs und waeren nur durch Scrollen der Leiste
+   erreichbar. */
+@media (max-width: 960px) {
+    #mitte { flex-direction: column; }
+    #seitenleiste {
+        width: auto; border-left: none; border-top: 1px solid #c8c8c8;
+        max-height: 52%; display: flex; flex-direction: column;
+    }
+    #seitenleiste .block { order: 3; }
+    #seitenleiste .block-geometrie { order: 1; }
+    #seitenleiste .block-pse { order: 2; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+    <div id="werkzeugleiste">
+        <span id="titel">Molekuelbaukasten</span>
+        <div class="gruppe">
+            <button class="wkz aktiv" id="wkzZeichnen" data-wkz="zeichnen">Zeichnen</button>
+            <button class="wkz" id="wkzAuswahl"  data-wkz="auswahl">Auswahl</button>
+            <button class="wkz" id="wkzLoeschen" data-wkz="loeschen">Loeschen</button>
+            <button class="wkz" id="wkzMessen"   data-wkz="messen">Messen</button>
+            <button class="wkz" id="wkzSchieben" data-wkz="schieben">Verschieben</button>
+        </div>
+        <div class="trenner"></div>
+        <label class="schalter"><input type="checkbox" id="autoH" checked> H-Autofill</label>
+        <div class="trenner"></div>
+        <div class="gruppe">
+            <button class="wkz" id="btnUndo" title="Strg+Z">Zurueck</button>
+            <button class="wkz" id="btnRedo" title="Strg+Umschalt+Z">Vor</button>
+            <button class="wkz" id="btnLeeren">Alles loeschen</button>
+        </div>
+        <div class="trenner"></div>
+        <button class="wkz" id="btnHilfe">Hilfe</button>
+    </div>
+
+    <div id="mitte">
+        <div id="ansicht">
+            <div id="etiketten"></div>
+            <div id="leerhinweis">
+                Element rechts im Periodensystem waehlen,<br>
+                dann <b>in die Flaeche klicken</b> - das setzt ein Atom.<br>
+                <b>Von Atom zu Atom ziehen</b> macht eine Bindung.<br>
+                Ziehen im leeren Raum dreht die Ansicht.
+            </div>
+            <div id="hilfe"><div class="kasten">
+                <h3>Bedienung</h3>
+                <table>
+                    <tr><td>Klick ins Leere</td><td>setzt ein Atom des gewaehlten Elements</td></tr>
+                    <tr><td>Klick auf ein Atom</td><td>macht daraus das gewaehlte Element</td></tr>
+                    <tr><td>Rechtsklick auf Atom oder Bindung</td><td>loescht es (Atome samt ihrer Wasserstoffe)</td></tr>
+                    <tr><td>Ziehen im Leeren</td><td>dreht die Ansicht</td></tr>
+                    <tr><td>Atom zu Atom ziehen</td><td>erzeugt eine Bindung (nochmal: Ordnung hoeher)</td></tr>
+                    <tr><td>Atom ins Leere ziehen</td><td>neues Atom, gleich gebunden</td></tr>
+                    <tr><td>Klick auf Bindung</td><td>Bindungsordnung 1 &rarr; 2 &rarr; 3 &rarr; 1</td></tr>
+                    <tr><td><kbd>Umschalt</kbd> + Atom ziehen</td><td>Atom verschieben</td></tr>
+                    <tr><td>Mittlere Maustaste / <kbd>Strg</kbd>+ziehen</td><td>Ansicht verschieben</td></tr>
+                    <tr><td>Mausrad</td><td>Zoomen</td></tr>
+                    <tr><td>Elementsymbol tippen</td><td>waehlt das Element (<kbd>c</kbd>, <kbd>n</kbd>, <kbd>o</kbd>, ...)</td></tr>
+                    <tr><td><kbd>Leertaste</kbd></td><td>Optimierung starten / anhalten</td></tr>
+                    <tr><td><kbd>Entf</kbd></td><td>ausgewaehltes Atom samt seiner Wasserstoffe loeschen</td></tr>
+                    <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd></td><td>zurueck</td></tr>
+                    <tr><td><kbd>1</kbd> &hellip; <kbd>5</kbd></td><td>Werkzeug Zeichnen / Auswahl / Loeschen / Messen / Verschieben</td></tr>
+                    <tr><td colspan="2" style="padding-top:10px"><b>Messen und Modellieren</b></td></tr>
+                    <tr><td>Messen: 2 / 3 / 4 Atome</td><td>Abstand / Winkel / Diederwinkel</td></tr>
+                    <tr><td>Wert eintragen, <b>Setzen</b></td><td>verstellt die Groesse, das Fragment wandert starr mit</td></tr>
+                    <tr><td><b>Als Zwang uebernehmen</b></td><td>haelt die Groesse bei jeder Optimierung fest</td></tr>
+                    <tr><td>Verschieben: Klick auf Bindung</td><td>waehlt das Fragment auf dieser Seite, Ziehen bewegt es</td></tr>
+                    <tr><td>Scan</td><td>faehrt eine Bedingung ab und zeichnet die Energie auf</td></tr>
+                    <tr><td colspan="2" style="padding-top:10px"><b>Auf dem Tablet</b></td></tr>
+                    <tr><td>Tippen</td><td>wie Klicken</td></tr>
+                    <tr><td>Lang druecken</td><td>loescht (statt Rechtsklick)</td></tr>
+                    <tr><td>Zwei Finger</td><td>kneifen zoomt, schieben verschiebt die Ansicht</td></tr>
+                </table>
+                <p style="margin-bottom:0"><button class="wkz" id="btnHilfeZu">Schliessen</button></p>
+            </div></div>
+        </div>
+
+        <div id="seitenleiste">
+            <details class="block block-mess" id="abschnittMessen" open>
+                <summary>Messen</summary>
+                <p class="hinweis" id="messHinweis">
+                    Werkzeug <b>Messen</b> waehlen und 2, 3 oder 4 Atome anklicken:
+                    Abstand, Winkel, Diederwinkel.
+                </p>
+                <div id="messAuswahl" class="kettchen"></div>
+                <div class="feldzeile" id="messZeile" style="display:none">
+                    <label id="messName">Abstand</label>
+                    <input type="number" id="messWert" step="0.01">
+                    <span id="messEinheit">A</span>
+                    <button id="btnMessSetzen" title="Fragment jenseits der Bindung mitbewegen">Setzen</button>
+                </div>
+                <div class="knopfreihe" id="messKnoepfe" style="display:none">
+                    <button id="btnAlsZwang">Als Zwang uebernehmen</button>
+                    <button id="btnMessLeeren">Auswahl leeren</button>
+                </div>
+            </details>
+
+            <details class="block block-zwang" id="abschnittZwang">
+                <summary>Zwangsbedingungen <span id="zwangZahl"></span></summary>
+                <p class="hinweis" id="zwangHinweis">
+                    Noch keine. Im Messen-Werkzeug etwas auswaehlen und
+                    &bdquo;Als Zwang uebernehmen&ldquo; druecken.
+                </p>
+                <div id="zwangListe"></div>
+            </details>
+
+            <details class="block block-scan" id="abschnittScan">
+                <summary>Scan</summary>
+                <p class="hinweis" id="scanHinweis">
+                    Braucht mindestens eine Zwangsbedingung - die wird gefahren,
+                    alle anderen bleiben fest.
+                </p>
+                <div id="scanFelder" style="display:none">
+                    <div class="feldzeile">
+                        <label for="scanWelche">Groesse</label>
+                        <select id="scanWelche" style="flex:1"></select>
+                    </div>
+                    <div class="feldzeile">
+                        <label for="scanVon">von</label>
+                        <input type="number" id="scanVon" step="1">
+                        <label for="scanBis" style="width:auto">bis</label>
+                        <input type="number" id="scanBis" step="1">
+                    </div>
+                    <div class="feldzeile">
+                        <label for="scanPunkte">Punkte</label>
+                        <input type="number" id="scanPunkte" value="19" min="2" max="200" step="1">
+                    </div>
+                    <div class="knopfreihe">
+                        <button class="haupt" id="btnScan">Scan starten</button>
+                    </div>
+                </div>
+            </details>
+
+            <div class="block block-pse">
+                <h2>Periodensystem <span id="pseWahl" style="text-transform:none;letter-spacing:0;color:#1a1a1a"></span></h2>
+                <div id="pse"></div>
+            </div>
+
+            <div class="block block-geometrie">
+                <h2>Geometrie</h2>
+                <div class="knopfreihe">
+                    <button class="haupt" id="btnOpt">Optimieren</button>
+                    <button id="btnHzu">H absaettigen</button>
+                    <button id="btnZentrieren">Zentrieren</button>
+                </div>
+            </div>
+
+            <div class="block">
+                <h2>Molekuel</h2>
+                <div class="feldzeile">
+                    <label for="ladung">Ladung</label>
+                    <input type="number" id="ladung" value="0" step="1">
+                    <label for="multiplizitaet" style="width:auto">Multiplizitaet</label>
+                    <input type="number" id="multiplizitaet" value="1" min="1" step="1">
+                </div>
+            </div>
+
+            <div class="block">
+                <h2>Datei</h2>
+                <div class="knopfreihe">
+                    <button id="btnLaden">XYZ laden</button>
+                    <button id="btnXyz">XYZ speichern</button>
+                </div>
+            </div>
+
+            <div class="block">
+                <h2>Export fuer Rechnungen</h2>
+                <div class="knopfreihe">
+                    <button id="btnTm">TURBOMOLE</button>
+                    <button id="btnMad">MADNESS</button>
+                    <button id="btnPsi">Psi4</button>
+                </div>
+            </div>
+
+            <div class="block">
+                <h2>Beispiele</h2>
+                <div class="knopfreihe">
+                    <button data-bsp="wasser">Wasser</button>
+                    <button data-bsp="methan">Methan</button>
+                    <button data-bsp="benzol">Benzol</button>
+                    <button data-bsp="ethanol">Ethanol</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <details id="schublade">
+        <summary>
+            <span id="schubladeTitel">Energieverlauf</span>
+            <span id="schubladeInfo"></span>
+        </summary>
+        <div id="schubladeInhalt">
+            <canvas id="graph"></canvas>
+            <div id="graphKnoepfe" class="knopfreihe">
+                <button id="btnGraphPng">Graph als PNG</button>
+                <button id="btnCsv">Tabelle als CSV</button>
+                <button id="btnTraj" style="display:none">Trajektorie als XYZ</button>
+            </div>
+            <div id="tabelle"></div>
+        </div>
+    </details>
+
+    <div id="statuszeile">
+        <span id="summenformel">&ndash;</span>
+        <span id="atomzahl">0 Atome</span>
+        <span id="energie"></span>
+        <span id="meldung"></span>
+    </div>
+</div>
+
+<input type="file" id="dateiwahl" accept=".xyz,text/plain" style="display:none">
+<script src="vendor/three.min.js"></script>
+<script>
+"use strict";
+(function () {
+
+// three.js kommt als klassisches Skript aus vendor/ (Version r149, die letzte mit
+// UMD-Build). Genau deshalb: ES-Module laedt der Browser unter file:// nicht, und
+// die Datei soll sich per Doppelklick oeffnen lassen, ohne Server.
+if (typeof THREE === "undefined") {
+    document.getElementById("ansicht").innerHTML =
+        '<p style="padding:30px;color:#c0392b">vendor/three.min.js wurde nicht gefunden. ' +
+        'Die Datei muss neben index.html im Ordner vendor/ liegen.</p>';
+    return;
+}
+
+// =====================================================================
+// ELEMENTDATEN
+// =====================================================================
+// Symbol|Name|r_kov/A|r_vdW/A|CPK-Farbe|Gruppe|Periode|Wunschvalenz
+// r_kov stammt aus MADNESS src/madness/chem/atomutil.cc, damit die Zahlen
+// dieselben sind wie in den Rechnungen, mit denen die Molekuele spaeter laufen.
+// Gruppe 0 = f-Block, der unter der Haupttabelle eine eigene Zeile bekommt.
+var ELEMENT_ROH = [
+    "H|Wasserstoff|0.30|1.20|FFFFFF|1|1|1",
+    "He|Helium|1.22|1.40|D9FFFF|18|1|0",
+    "Li|Lithium|1.23|1.82|CC80FF|1|2|0",
+    "Be|Beryllium|0.89|1.53|C2FF00|2|2|0",
+    "B|Bor|0.88|1.92|FFB5B5|13|2|3",
+    "C|Kohlenstoff|0.77|1.70|909090|14|2|4",
+    "N|Stickstoff|0.70|1.55|3050F8|15|2|3",
+    "O|Sauerstoff|0.66|1.52|FF0D0D|16|2|2",
+    "F|Fluor|0.58|1.47|90E050|17|2|1",
+    "Ne|Neon|1.60|1.54|B3E3F5|18|2|0",
+    "Na|Natrium|1.66|2.27|AB5CF2|1|3|0",
+    "Mg|Magnesium|1.36|1.73|8AFF00|2|3|0",
+    "Al|Aluminium|1.25|1.84|BFA6A6|13|3|0",
+    "Si|Silicium|1.17|2.10|F0C8A0|14|3|4",
+    "P|Phosphor|1.10|1.80|FF8000|15|3|3",
+    "S|Schwefel|1.04|1.80|FFFF30|16|3|2",
+    "Cl|Chlor|0.99|1.75|1FF01F|17|3|1",
+    "Ar|Argon|1.91|1.88|80D1E3|18|3|0",
+    "K|Kalium|2.03|2.75|8F40D4|1|4|0",
+    "Ca|Calcium|1.74|2.31|3DFF00|2|4|0",
+    "Sc|Scandium|1.44|2.24|E6E6E6|3|4|0",
+    "Ti|Titan|1.32|2.12|BFC2C7|4|4|0",
+    "V|Vanadium|1.22|2.02|A6A6AB|5|4|0",
+    "Cr|Chrom|1.19|2.00|8A99C7|6|4|0",
+    "Mn|Mangan|1.17|2.00|9C7AC7|7|4|0",
+    "Fe|Eisen|1.17|2.00|E06633|8|4|0",
+    "Co|Cobalt|1.16|2.00|F090A0|9|4|0",
+    "Ni|Nickel|1.15|1.63|50D050|10|4|0",
+    "Cu|Kupfer|1.17|1.40|C88033|11|4|0",
+    "Zn|Zink|1.25|1.39|7D80B0|12|4|0",
+    "Ga|Gallium|1.25|1.87|C28F8F|13|4|0",
+    "Ge|Germanium|1.22|2.11|668F8F|14|4|4",
+    "As|Arsen|1.21|1.85|BD80E3|15|4|3",
+    "Se|Selen|1.17|1.90|FFA100|16|4|2",
+    "Br|Brom|1.14|1.85|A62929|17|4|1",
+    "Kr|Krypton|1.98|2.02|5CB8D1|18|4|0",
+    "Rb|Rubidium|2.22|3.03|702EB0|1|5|0",
+    "Sr|Strontium|1.92|2.49|00FF00|2|5|0",
+    "Y|Yttrium|1.62|2.42|94FFFF|3|5|0",
+    "Zr|Zirconium|1.45|2.25|94E0E0|4|5|0",
+    "Nb|Niob|1.34|2.14|73C2C9|5|5|0",
+    "Mo|Molybdaen|1.29|2.09|54B5B5|6|5|0",
+    "Tc|Technetium|1.27|2.07|3B9E9E|7|5|0",
+    "Ru|Ruthenium|1.24|2.04|248F8F|8|5|0",
+    "Rh|Rhodium|1.25|2.05|0A7D8C|9|5|0",
+    "Pd|Palladium|1.28|1.63|006985|10|5|0",
+    "Ag|Silber|1.34|1.72|C0C0C0|11|5|0",
+    "Cd|Cadmium|1.41|1.58|FFD98F|12|5|0",
+    "In|Indium|1.50|1.93|A67573|13|5|0",
+    "Sn|Zinn|1.40|2.17|668080|14|5|4",
+    "Sb|Antimon|1.41|2.06|9E63B5|15|5|3",
+    "Te|Tellur|1.37|2.06|D47A00|16|5|2",
+    "I|Iod|1.33|1.98|940094|17|5|1",
+    "Xe|Xenon|2.09|2.16|429EB0|18|5|0",
+    "Cs|Caesium|2.35|3.43|57178F|1|6|0",
+    "Ba|Barium|1.98|2.68|00C900|2|6|0",
+    "La|Lanthan|1.69|2.49|70D4FF|0|6|0",
+    "Ce|Cer|1.65|2.45|FFFFC7|0|6|0",
+    "Pr|Praseodym|1.65|2.45|D9FFC7|0|6|0",
+    "Nd|Neodym|1.64|2.44|C7FFC7|0|6|0",
+    "Pm|Promethium|1.65|2.45|A3FFC7|0|6|0",
+    "Sm|Samarium|1.66|2.46|8FFFC7|0|6|0",
+    "Eu|Europium|1.65|2.45|61FFC7|0|6|0",
+    "Gd|Gadolinium|1.61|2.41|45FFC7|0|6|0",
+    "Tb|Terbium|1.59|2.39|30FFC7|0|6|0",
+    "Dy|Dysprosium|1.59|2.39|1FFFC7|0|6|0",
+    "Ho|Holmium|1.58|2.38|00FF9C|0|6|0",
+    "Er|Erbium|1.57|2.37|00E675|0|6|0",
+    "Tm|Thulium|1.56|2.36|00D452|0|6|0",
+    "Yb|Ytterbium|1.56|2.36|00BF38|0|6|0",
+    "Lu|Lutetium|1.56|2.36|00AB24|0|6|0",
+    "Hf|Hafnium|1.44|2.24|4DC2FF|4|6|0",
+    "Ta|Tantal|1.34|2.14|4DA6FF|5|6|0",
+    "W|Wolfram|1.30|2.10|2194D6|6|6|0",
+    "Re|Rhenium|1.28|2.08|267DAB|7|6|0",
+    "Os|Osmium|1.26|2.06|266696|8|6|0",
+    "Ir|Iridium|1.26|2.06|175487|9|6|0",
+    "Pt|Platin|1.29|1.75|D0D0E0|10|6|0",
+    "Au|Gold|1.34|1.66|FFD123|11|6|0",
+    "Hg|Quecksilber|1.44|1.55|B8B8D0|12|6|0",
+    "Tl|Thallium|1.55|1.96|A6544D|13|6|0",
+    "Pb|Blei|1.54|2.02|575961|14|6|4",
+    "Bi|Bismut|1.52|2.07|9E4FB5|15|6|3",
+    "Po|Polonium|1.53|1.97|AB5C00|16|6|0",
+    "At|Astat|1.50|2.02|754F45|17|6|1",
+    "Rn|Radon|2.20|2.20|428296|18|6|0",
+    "Fr|Francium|3.24|3.48|420066|1|7|0",
+    "Ra|Radium|2.68|2.83|007D00|2|7|0",
+    "Ac|Actinium|2.25|3.05|70ABFA|0|7|0",
+    "Th|Thorium|2.16|2.96|00BAFF|0|7|0",
+    "Pa|Protactinium|1.93|2.73|00A1FF|0|7|0",
+    "U|Uran|3.00|3.80|008FFF|0|7|0",
+    "Np|Neptunium|1.57|2.37|0080FF|0|7|0",
+    "Pu|Plutonium|1.81|2.61|006BFF|0|7|0",
+    "Am|Americium|2.21|3.01|545CF2|0|7|0",
+    "Cm|Curium|1.43|2.23|785CE3|0|7|0",
+    "Bk|Berkelium|1.42|2.22|8A4FE3|0|7|0",
+    "Cf|Californium|1.40|2.20|A136D4|0|7|0",
+    "Es|Einsteinium|1.39|2.19|B31FD4|0|7|0",
+    "Fm|Fermium|1.38|2.18|B31FBA|0|7|0",
+    "Md|Mendelevium|1.37|2.17|B30DA6|0|7|0",
+    "No|Nobelium|1.36|2.16|BD0D87|0|7|0",
+    "Lr|Lawrencium|1.34|2.14|C70066|0|7|0",
+    "Rf|Rutherfordium|1.40|2.20|CC0059|4|7|0",
+    "Db|Dubnium|1.40|2.20|D1004F|5|7|0",
+    "Sg|Seaborgium|1.40|2.20|D90045|6|7|0",
+    "Bh|Bohrium|1.40|2.20|E00038|7|7|0",
+    "Hs|Hassium|1.40|2.20|E6002E|8|7|0",
+    "Mt|Meitnerium|1.40|2.20|EB0026|9|7|0",
+    "Ds|Darmstadtium|1.50|2.30|EB0026|10|7|0",
+    "Rg|Roentgenium|1.50|2.30|EB0026|11|7|0",
+    "Cn|Copernicium|1.50|2.30|EB0026|12|7|0",
+    "Nh|Nihonium|1.50|2.30|EB0026|13|7|0",
+    "Fl|Flerovium|1.50|2.30|EB0026|14|7|0",
+    "Mc|Moscovium|1.50|2.30|EB0026|15|7|0",
+    "Lv|Livermorium|1.50|2.30|EB0026|16|7|0",
+    "Ts|Tenness|1.50|2.30|EB0026|17|7|0",
+    "Og|Oganesson|1.50|2.30|EB0026|18|7|0",
+];
+
+// Aus den Rohzeilen werden Objekte; nebenbei entsteht die Symbol->Element-Tabelle.
+var ELEMENTE = [null];          // Index = Ordnungszahl, damit ELEMENTE[6] der Kohlenstoff ist
+var NACH_SYMBOL = {};
+ELEMENT_ROH.forEach(function (zeile, i) {
+    var t = zeile.split("|");
+    var el = {
+        z:       i + 1,
+        symbol:  t[0],
+        name:    t[1],
+        rKov:    parseFloat(t[2]),
+        rVdw:    parseFloat(t[3]),
+        farbe:   parseInt(t[4], 16),
+        farbeHex:"#" + t[4],
+        gruppe:  parseInt(t[5], 10),
+        periode: parseInt(t[6], 10),
+        valenz:  parseInt(t[7], 10)
+    };
+    ELEMENTE.push(el);
+    NACH_SYMBOL[el.symbol.toLowerCase()] = el;
+});
+
+function elementVonSymbol(sym) {
+    return NACH_SYMBOL[String(sym).toLowerCase()] || null;
+}
+
+// =====================================================================
+// MOLEKUELMODELL
+// =====================================================================
+// Atome und Bindungen tragen stabile IDs statt Array-Indizes. Beim Loeschen
+// rutschen sonst alle Indizes nach und jede Bindung zeigt auf das falsche Atom -
+// ein Fehler, den man erst drei Molekuele spaeter bemerkt.
+
+var naechsteId = 1;
+
+var molekuel = {
+    atome:     [],   // {id, el: Ordnungszahl, x, y, z}
+    bindungen: []    // {id, a, b, ordnung}   a/b sind Atom-IDs
+};
+
+function neuesAtom(ordnungszahl, x, y, z) {
+    var a = { id: naechsteId++, el: ordnungszahl, x: x, y: y, z: z };
+    molekuel.atome.push(a);
+    return a;
+}
+
+// Nachschlagetabelle id -> Atom. Ohne sie waere atomNachId eine lineare Suche,
+// und die laeuft waehrend der Optimierung fuer jedes Bindungsstueck in jedem
+// Bild - bei 200 Atomen sind das Millionen Vergleiche pro Sekunde. Die Tabelle
+// wird neu gebaut, sobald sich die Laenge oder das erste/letzte Atom aendert.
+// Der Gueltigkeitstest haengt an der Identitaet des Atom-Feldes und seiner
+// Laenge. Das genuegt lueckenlos: neuesAtom haengt an (Laenge aendert sich),
+// loescheAtom baut mit filter ein neues Feld, und Laden, Undo und Leeren
+// ersetzen das ganze molekuel-Objekt. Koordinaten zu aendern laesst beides
+// gleich - dann zeigen die Eintraege aber ohnehin auf dieselben Objekte.
+var idTabelle = null, idTabelleFuer = null, idTabelleLaenge = -1;
+
+function atomNachId(id) {
+    if (idTabelle === null || molekuel.atome !== idTabelleFuer ||
+        molekuel.atome.length !== idTabelleLaenge) {
+        idTabelle = {};
+        molekuel.atome.forEach(function (a) { idTabelle[a.id] = a; });
+        idTabelleFuer = molekuel.atome;
+        idTabelleLaenge = molekuel.atome.length;
+    }
+    return idTabelle[id] || null;
+}
+
+function bindungZwischen(idA, idB) {
+    for (var i = 0; i < molekuel.bindungen.length; i++) {
+        var b = molekuel.bindungen[i];
+        if ((b.a === idA && b.b === idB) || (b.a === idB && b.b === idA)) return b;
+    }
+    return null;
+}
+
+function neueBindung(idA, idB, ordnung) {
+    if (idA === idB) return null;
+    var vorhanden = bindungZwischen(idA, idB);
+    if (vorhanden) return vorhanden;
+    var b = { id: naechsteId++, a: idA, b: idB, ordnung: ordnung || 1 };
+    molekuel.bindungen.push(b);
+    return b;
+}
+
+function loescheAtom(id) {
+    molekuel.atome = molekuel.atome.filter(function (a) { return a.id !== id; });
+    molekuel.bindungen = molekuel.bindungen.filter(function (b) {
+        return b.a !== id && b.b !== id;
+    });
+}
+
+function loescheBindung(id) {
+    molekuel.bindungen = molekuel.bindungen.filter(function (b) { return b.id !== id; });
+}
+
+// Loescht ein Atom samt der Wasserstoffe, die nur an ihm hingen. Ohne das
+// bleiben beim Loeschen des Kohlenstoffs aus Methan vier freischwebende H
+// zurueck - gemeint ist nie das Atom allein, sondern die ganze Gruppe.
+//
+// Absichtlich nur endstaendige H: eines, das noch an einem zweiten Atom haengt,
+// gehoert diesem und bleibt stehen. Und ein geloeschtes H reisst nichts mit,
+// sonst loeschte ein Klick auf ein H unter Umstaenden das halbe Molekuel.
+function loescheAtomMitWasserstoffen(id) {
+    var a = atomNachId(id);
+    if (!a) return 0;
+    var mit = [];
+    if (a.el !== 1) {
+        var nachb = nachbarn();
+        (nachb[id] || []).forEach(function (n) {
+            var p = atomNachId(n.id);
+            if (p && p.el === 1 && (nachb[n.id] || []).length === 1) mit.push(n.id);
+        });
+    }
+    mit.forEach(loescheAtom);
+    loescheAtom(id);
+    return mit.length;
+}
+
+// Nachbarschaftsliste: id -> [{atom, ordnung}]. Wird von Autofill, Bindungs-
+// erkennung und Kraftfeld gebraucht, deshalb einmal zentral.
+function nachbarn() {
+    var n = {};
+    molekuel.atome.forEach(function (a) { n[a.id] = []; });
+    molekuel.bindungen.forEach(function (b) {
+        if (n[b.a] && n[b.b]) {
+            n[b.a].push({ id: b.b, ordnung: b.ordnung });
+            n[b.b].push({ id: b.a, ordnung: b.ordnung });
+        }
+    });
+    return n;
+}
+
+function summenformel() {
+    if (!molekuel.atome.length) return "";
+    var zaehl = {};
+    molekuel.atome.forEach(function (a) {
+        var s = ELEMENTE[a.el].symbol;
+        zaehl[s] = (zaehl[s] || 0) + 1;
+    });
+    // Hill-Systematik: erst C, dann H, dann der Rest alphabetisch.
+    var symbole = Object.keys(zaehl);
+    var reihe = [];
+    if (zaehl.C) { reihe.push("C"); }
+    if (zaehl.H) { reihe.push("H"); }
+    symbole.filter(function (s) { return s !== "C" && s !== "H"; })
+           .sort().forEach(function (s) { reihe.push(s); });
+    if (!zaehl.C) {   // ohne Kohlenstoff ist alles rein alphabetisch, H eingeschlossen
+        reihe = symbole.sort();
+    }
+    return reihe.map(function (s) {
+        return s + (zaehl[s] > 1 ? "<sub>" + zaehl[s] + "</sub>" : "");
+    }).join("");
+}
+
+// =====================================================================
+// UNDO / REDO
+// =====================================================================
+// Schnappschuesse statt Kommandos: 200 Atome sind als geklonte Liste wenige
+// zehn kB. Das spart die komplette Invers-Operation-Logik, in der bei
+// Kommando-Undo erfahrungsgemaess die Fehler stecken.
+
+var UNDO_TIEFE = 60;
+var undoStapel = [], redoStapel = [];
+
+function schnappschuss() {
+    return JSON.stringify(molekuel);
+}
+
+function merken() {
+    undoStapel.push(schnappschuss());
+    if (undoStapel.length > UNDO_TIEFE) undoStapel.shift();
+    redoStapel.length = 0;
+}
+
+function zustandSetzen(text) {
+    molekuel = JSON.parse(text);
+    // naechsteId muss ueber allen geladenen IDs liegen, sonst kollidieren neue Atome.
+    var max = 0;
+    molekuel.atome.forEach(function (a) { if (a.id > max) max = a.id; });
+    molekuel.bindungen.forEach(function (b) { if (b.id > max) max = b.id; });
+    naechsteId = max + 1;
+    auswahlLeeren();
+    szeneAufbauen();
+    statusAktualisieren();
+}
+
+function undo() {
+    if (!undoStapel.length) return;
+    redoStapel.push(schnappschuss());
+    zustandSetzen(undoStapel.pop());
+    melde("zurueck");
+}
+
+function redo() {
+    if (!redoStapel.length) return;
+    undoStapel.push(schnappschuss());
+    zustandSetzen(redoStapel.pop());
+}
+
+// =====================================================================
+// XYZ LESEN UND SCHREIBEN
+// =====================================================================
+// Der Parser muss die Dialekte schlucken, die in echten Dateien vorkommen:
+//   - kleingeschriebene Symbole ("al", "o")
+//   - eine vierte Spalte (Ladungen, auch negative) hinter den Koordinaten
+//   - fuehrende Leerzeichen vor der Atomzahl und vor jeder Atomzeile
+//   - beliebige Kommentarzeile, auch leer oder "Energy =" ohne Wert
+// Deshalb: nirgends auf feste Spaltenpositionen verlassen, immer an Leerraum
+// zerlegen und ueberzaehlige Spalten ignorieren.
+
+function xyzLesen(text) {
+    var zeilen = text.split(/\r\n|\r|\n/);
+    if (zeilen.length < 1) throw new Error("Die Datei ist leer.");
+
+    var erwartet = parseInt(zeilen[0].trim(), 10);
+    if (isNaN(erwartet)) throw new Error("Zeile 1 muss die Atomzahl enthalten.");
+
+    var atome = [];
+    var unbekannt = [];
+    // Zeile 0 ist die Anzahl, Zeile 1 der Kommentar - ab Zeile 2 stehen Atome.
+    for (var i = 2; i < zeilen.length; i++) {
+        var t = zeilen[i].trim();
+        if (!t) continue;
+        var f = t.split(/\s+/);
+        if (f.length < 4) continue;
+        var el = elementVonSymbol(f[0]);
+        if (!el) {
+            // Manche Programme schreiben statt des Symbols die Ordnungszahl.
+            var zz = parseInt(f[0], 10);
+            if (zz >= 1 && zz <= 118) el = ELEMENTE[zz];
+        }
+        if (!el) { unbekannt.push(f[0]); continue; }
+        var x = parseFloat(f[1]), y = parseFloat(f[2]), z = parseFloat(f[3]);
+        if (isNaN(x) || isNaN(y) || isNaN(z)) continue;
+        atome.push({ el: el.z, x: x, y: y, z: z });
+        if (atome.length === erwartet) break;   // Mehrbild-XYZ: nur das erste Bild
+    }
+
+    if (!atome.length) throw new Error("Keine lesbaren Atomzeilen gefunden.");
+    return { atome: atome, erwartet: erwartet, unbekannt: unbekannt };
+}
+
+function xyzSchreiben(kommentar) {
+    var z = [String(molekuel.atome.length), kommentar || ""];
+    molekuel.atome.forEach(function (a) {
+        z.push(ELEMENTE[a.el].symbol.padEnd(3) +
+               f(a.x, 12, 6) + f(a.y, 12, 6) + f(a.z, 12, 6));
+    });
+    return z.join("\n") + "\n";
+}
+
+// Rechtsbuendige Festkommazahl - haendisch, weil toFixed nicht ausrichtet.
+function f(wert, breite, stellen) {
+    return wert.toFixed(stellen).padStart(breite);
+}
+
+function molekuelSetzen(atome, bindungenBerechnen) {
+    molekuel = { atome: [], bindungen: [] };
+    naechsteId = 1;
+    atome.forEach(function (a) { neuesAtom(a.el, a.x, a.y, a.z); });
+    if (bindungenBerechnen !== false) bindungenErkennen();
+    auswahlLeeren();
+}
+
+// =====================================================================
+// BINDUNGSERKENNUNG
+// =====================================================================
+// Nach dem Einlesen einer XYZ-Datei gibt es keine Bindungen - die stehen im
+// Format nicht drin. Kriterium: Abstand kleiner als die Summe der
+// Kovalenzradien plus Toleranz. 0.45 A ist der uebliche Wert (Open Babel
+// rechnet aehnlich); darunter fehlen lange Bindungen, darueber "binden"
+// Wasserstoffbruecken mit.
+var BIND_TOLERANZ = 0.45;
+
+function bindungenErkennen() {
+    molekuel.bindungen = [];
+    var at = molekuel.atome;
+    if (at.length < 2) return;
+
+    // Zellenliste statt aller Paare: bei 200 Atomen sind das 20000 Paare, was
+    // noch ginge - aber nach jedem XYZ-Import mit 1000 Atomen nicht mehr.
+    var maxR = 0;
+    at.forEach(function (a) { if (ELEMENTE[a.el].rKov > maxR) maxR = ELEMENTE[a.el].rKov; });
+    var zelle = 2 * maxR + BIND_TOLERANZ;
+    var gitter = {};
+    function schluessel(i, j, k) { return i + "," + j + "," + k; }
+
+    at.forEach(function (a, idx) {
+        var k = schluessel(Math.floor(a.x / zelle), Math.floor(a.y / zelle), Math.floor(a.z / zelle));
+        (gitter[k] || (gitter[k] = [])).push(idx);
+    });
+
+    at.forEach(function (a, idx) {
+        var ci = Math.floor(a.x / zelle), cj = Math.floor(a.y / zelle), ck = Math.floor(a.z / zelle);
+        for (var di = -1; di <= 1; di++)
+        for (var dj = -1; dj <= 1; dj++)
+        for (var dk = -1; dk <= 1; dk++) {
+            var liste = gitter[schluessel(ci + di, cj + dj, ck + dk)];
+            if (!liste) continue;
+            for (var n = 0; n < liste.length; n++) {
+                var jdx = liste[n];
+                if (jdx <= idx) continue;            // jedes Paar nur einmal
+                var b = at[jdx];
+                var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+                var d2 = dx * dx + dy * dy + dz * dz;
+                var grenze = ELEMENTE[a.el].rKov + ELEMENTE[b.el].rKov + BIND_TOLERANZ;
+                // Zwei H koennen nicht binden, ausser es ist H2 (nur zwei Atome).
+                if (a.el === 1 && b.el === 1 && at.length > 2) continue;
+                if (d2 < grenze * grenze && d2 > 0.16) neueBindung(a.id, b.id, 1);
+            }
+        }
+    });
+
+    bindungsordnungenRaten();
+}
+
+// Bindungsordnungen aus der Geometrie zu raten ist unzuverlaessig - eine XYZ-
+// Datei enthaelt sie schlicht nicht. Wir gehen nur den sicheren Weg: deutlich
+// zu kurze Bindungen zwischen zwei Nichtmetallen bekommen eine hoehere Ordnung.
+// Aromaten (Benzol, 1.39 A) landen damit bewusst bei Ordnung 1 statt bei
+// wechselnd 1/2 - fuer die Darstellung ehrlicher als ein falsches Muster.
+function bindungsordnungenRaten() {
+    molekuel.bindungen.forEach(function (b) {
+        var a1 = atomNachId(b.a), a2 = atomNachId(b.b);
+        if (!a1 || !a2) return;
+        var e1 = ELEMENTE[a1.el], e2 = ELEMENTE[a2.el];
+        if (e1.valenz === 0 || e2.valenz === 0) return;      // Metalle: Finger weg
+        var einfach = e1.rKov + e2.rKov;
+        var d = abstand(a1, a2);
+        if (d < einfach - 0.24)      b.ordnung = 3;
+        else if (d < einfach - 0.12) b.ordnung = 2;
+        else                         b.ordnung = 1;
+    });
+}
+
+function abstand(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// =====================================================================
+// VEKTORHILFEN
+// =====================================================================
+function v(x, y, z) { return { x: x, y: y, z: z }; }
+function vAdd(a, b)  { return v(a.x + b.x, a.y + b.y, a.z + b.z); }
+function vSub(a, b)  { return v(a.x - b.x, a.y - b.y, a.z - b.z); }
+function vMal(a, s)  { return v(a.x * s, a.y * s, a.z * s); }
+function vPunkt(a, b){ return a.x * b.x + a.y * b.y + a.z * b.z; }
+function vKreuz(a, b){ return v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+function vLaenge(a)  { return Math.sqrt(vPunkt(a, a)); }
+
+function vNorm(a) {
+    var l = vLaenge(a);
+    return l < 1e-9 ? v(0, 0, 0) : vMal(a, 1 / l);
+}
+
+// Irgendein Vektor senkrecht auf a. Gebraucht, wenn eine Richtung unbestimmt
+// ist - etwa beim zweiten H an einem linearen Fragment. Das Kreuzprodukt mit
+// der Achse, zu der a am wenigsten parallel liegt, kann nie entarten.
+function irgendeinSenkrechter(a) {
+    var ax = Math.abs(a.x), ay = Math.abs(a.y), az = Math.abs(a.z);
+    var achse = (ax <= ay && ax <= az) ? v(1, 0, 0) : (ay <= az ? v(0, 1, 0) : v(0, 0, 1));
+    return vNorm(vKreuz(a, achse));
+}
+
+// Dreht v um die (normierte) Achse k um den Winkel w. Rodrigues-Formel.
+function vDrehen(vek, k, w) {
+    var c = Math.cos(w), s = Math.sin(w);
+    return vAdd(vAdd(vMal(vek, c), vMal(vKreuz(k, vek), s)),
+                vMal(k, vPunkt(k, vek) * (1 - c)));
+}
+
+// =====================================================================
+// WASSERSTOFF-AUTOFILL
+// =====================================================================
+
+// Wieviele H fehlen dem Atom noch? Wunschvalenz minus Summe der
+// Bindungsordnungen. Metalle und Edelgase haben Valenz 0 und bekommen nie H.
+function fehlendeH(atom, nachb) {
+    var el = ELEMENTE[atom.el];
+    if (!el.valenz) return 0;
+    var belegt = 0;
+    (nachb[atom.id] || []).forEach(function (n) { belegt += n.ordnung; });
+    return Math.max(0, el.valenz - belegt);
+}
+
+// Liefert bis zu "anzahl" Richtungen (Einheitsvektoren) fuer neue Nachbarn an
+// einem Atom, das bereits die Richtungen "vorhanden" belegt hat. "winkel" ist
+// der Sollwinkel zwischen zwei Bindungen; er kommt von winkel0() und beruecksichtigt
+// damit die freien Elektronenpaare - sonst kaeme Wasser linear heraus.
+function freieRichtungen(vorhanden, anzahl, winkel) {
+    var raus = [];
+
+    if (vorhanden.length === 0) {
+        // Freistehendes Atom. Fuer n Richtungen mit paarweisem Winkel w auf einem
+        // Kegel um die z-Achse gilt  cos w = cos^2(b) + sin^2(b) cos(2pi/n);
+        // daraus faellt der halbe Oeffnungswinkel b direkt heraus. Das liefert
+        // das gewinkelte Wasser (n=2, w=104.5) und das pyramidale Ammoniak
+        // (n=3, w=106.7) automatisch richtig.
+        if (anzahl <= 1) return [v(0, 0, 1)];
+        if (anzahl >= 4) {
+            // Vier Richtungen liegen nicht auf einem gemeinsamen Kegel um eine
+            // freie Achse - das Tetraeder wird deshalb direkt hingeschrieben.
+            var t = 1 / Math.sqrt(3);
+            return [v(t, t, t), v(t, -t, -t), v(-t, t, -t), v(-t, -t, t)].slice(0, anzahl);
+        }
+        var kk = Math.cos(2 * Math.PI / anzahl);
+        var cb2 = (Math.cos(winkel) - kk) / (1 - kk);
+        cb2 = Math.max(0, Math.min(1, cb2));
+        var cb = Math.sqrt(cb2), sb = Math.sqrt(1 - cb2);
+        for (var i = 0; i < anzahl; i++) {
+            var a = 2 * Math.PI * i / anzahl;
+            raus.push(v(sb * Math.cos(a), sb * Math.sin(a), cb));
+        }
+        return raus;
+    }
+
+    if (vorhanden.length === 1) {
+        // Ein Nachbar: die neuen Plaetze liegen auf einem Kegel um die
+        // Gegenrichtung, gleichmaessig um die Achse verteilt.
+        var achse = vNorm(vorhanden[0]);
+        var quer  = irgendeinSenkrechter(achse);
+        var kegel = vDrehen(vMal(achse, -1), quer, Math.PI - winkel);
+        for (var k = 0; k < anzahl; k++) {
+            raus.push(vDrehen(kegel, achse, 2 * Math.PI * k / anzahl));
+        }
+        return raus;
+    }
+
+    if (vorhanden.length === 2) {
+        var s1 = vNorm(vorhanden[0]), s2 = vNorm(vorhanden[1]);
+        var summe = vAdd(s1, s2);
+        if (vLaenge(summe) < 1e-4) {
+            // Die beiden Nachbarn stehen genau gegenueber (lineares Fragment).
+            // Die Gegenrichtung ist damit unbestimmt - irgendeine Senkrechte tut es.
+            var senk2 = irgendeinSenkrechter(s1);
+            for (var m = 0; m < anzahl; m++)
+                raus.push(vDrehen(senk2, s1, 2 * Math.PI * m / anzahl));
+            return raus;
+        }
+        var bisek = vNorm(vMal(summe, -1));
+        if (anzahl === 1) return [bisek];
+        // Zwei neue Plaetze: symmetrisch um den Bisektor, aufgeklappt in der
+        // Ebene senkrecht zu den beiden vorhandenen Bindungen. Mit der Normalen
+        // n der vorhandenen Ebene ist das einfach  -u*cos(w/2) +- n*sin(w/2).
+        var normale = vNorm(vKreuz(s1, s2));
+        if (vLaenge(normale) < 1e-6) normale = irgendeinSenkrechter(bisek);
+        var ch = Math.cos(winkel / 2), sh = Math.sin(winkel / 2);
+        raus.push(vNorm(vAdd(vMal(bisek, ch), vMal(normale,  sh))));
+        raus.push(vNorm(vAdd(vMal(bisek, ch), vMal(normale, -sh))));
+        return raus.slice(0, anzahl);
+    }
+
+    // Drei oder mehr Nachbarn: Gegenrichtung der Summe. Wird die zu klein
+    // (exakt trigonal planar), ist sie unbestimmt -> Normale der Ebene nehmen.
+    var s = v(0, 0, 0);
+    vorhanden.forEach(function (r) { s = vAdd(s, vNorm(r)); });
+    if (vLaenge(s) < 1e-4) {
+        var n = vNorm(vKreuz(vorhanden[0], vorhanden[1]));
+        if (vLaenge(n) < 1e-4) n = irgendeinSenkrechter(vorhanden[0]);
+        raus.push(n);
+        if (anzahl > 1) raus.push(vMal(n, -1));
+        return raus.slice(0, anzahl);
+    }
+    raus.push(vNorm(vMal(s, -1)));
+    return raus.slice(0, anzahl);
+}
+
+// Nimmt ueberzaehlige Wasserstoffe weg. Ohne das haette der Kohlenstoff in CH4,
+// an den man eine zweite Bindung zieht, ploetzlich fuenf Bindungen. Entfernt
+// wird das H, das der neuen Bindung am naechsten liegt - das ist genau das,
+// welches dem neuen Partner im Weg stand.
+function ueberzaehligeHEntfernen() {
+    var nachb = nachbarn();
+    var weg = [];
+
+    molekuel.atome.forEach(function (a) {
+        if (a.el === 1) return;
+        var el = ELEMENTE[a.el];
+        if (!el.valenz) return;
+        var nb = nachb[a.id] || [];
+        var belegt = 0;
+        nb.forEach(function (n) { belegt += n.ordnung; });
+        var zuviel = belegt - el.valenz;
+        if (zuviel <= 0) return;
+
+        // Kandidaten sind nur die angehaengten H (Schweratome ruehren wir nicht an).
+        var hs = nb.filter(function (n) {
+            var p = atomNachId(n.id);
+            return p && p.el === 1 && (nachb[n.id] || []).length === 1;
+        }).map(function (n) { return atomNachId(n.id); });
+
+        // Die Schwerpartner bestimmen, welches H am meisten stoert: das mit dem
+        // kleinsten Winkelabstand zu einer der neuen Schwerbindungen fliegt raus.
+        var schwer = nb.filter(function (n) {
+            var p = atomNachId(n.id);
+            return p && p.el !== 1;
+        }).map(function (n) { return atomNachId(n.id); });
+
+        hs.sort(function (h1, h2) { return naehe(h2) - naehe(h1); });
+        function naehe(h) {
+            if (!schwer.length) return 0;
+            var rh = vNorm(vSub(v(h.x, h.y, h.z), v(a.x, a.y, a.z)));
+            var best = -1;
+            schwer.forEach(function (sp) {
+                var rs = vNorm(vSub(v(sp.x, sp.y, sp.z), v(a.x, a.y, a.z)));
+                var c = vPunkt(rh, rs);
+                if (c > best) best = c;
+            });
+            return best;
+        }
+
+        for (var i = 0; i < zuviel && i < hs.length; i++) weg.push(hs[i].id);
+    });
+
+    weg.forEach(loescheAtom);
+    return weg.length;
+}
+
+// Saettigt alle Atome mit Wasserstoff ab.
+function wasserstoffAbsaettigen() {
+    ueberzaehligeHEntfernen();
+    var nachb = nachbarn();
+    var zuSetzen = [];
+
+    molekuel.atome.slice().forEach(function (a) {
+        if (a.el === 1) return;
+        var n = fehlendeH(a, nachb);
+        if (!n) return;
+
+        var vorhanden = (nachb[a.id] || []).map(function (nb) {
+            var p = atomNachId(nb.id);
+            return vSub(v(p.x, p.y, p.z), v(a.x, a.y, a.z));
+        });
+        var gesamt = vorhanden.length + n;
+        var maxOrd = 1;
+        (nachb[a.id] || []).forEach(function (nb) { if (nb.ordnung > maxOrd) maxOrd = nb.ordnung; });
+        var richtungen = freieRichtungen(vorhanden, n, winkel0(ELEMENTE[a.el], gesamt, maxOrd));
+        var laenge = ELEMENTE[a.el].rKov + ELEMENTE[1].rKov;
+
+        richtungen.forEach(function (r) {
+            var rn = vNorm(r);
+            if (vLaenge(rn) < 1e-6) return;
+            zuSetzen.push({
+                partner: a.id,
+                x: a.x + rn.x * laenge,
+                y: a.y + rn.y * laenge,
+                z: a.z + rn.z * laenge
+            });
+        });
+    });
+
+    zuSetzen.forEach(function (h) {
+        var neu = neuesAtom(1, h.x, h.y, h.z);
+        neueBindung(h.partner, neu.id, 1);
+    });
+    return zuSetzen.length;
+}
+
+// =====================================================================
+// INNERE KOORDINATEN
+// =====================================================================
+// Abstand, Winkel und Diederwinkel - jeweils Wert und Ableitung nach den
+// Kernkoordinaten. Darauf sitzen das Messwerkzeug, das Verstellen ueber den
+// Zahlenwert, die Zwangsbedingungen und der Scan: vier Funktionen, eine
+// Grundlage.
+//
+// Gerechnet wird durchgaengig in *inneren* Einheiten, nie in Grad:
+//   abstand -> r in Angstroem
+//   winkel  -> cos(theta), NICHT theta
+//   dieder  -> phi im Bogenmass
+// Der Winkel bleibt bewusst im Kosinus: die Umrechnung dtheta/dcos = -1/sin
+// wird damit nie gebildet, und 0 wie 180 Grad sind analytisch harmlos. Grad
+// gibt es nur in der Anzeige, siehe nachAussen/nachInnen.
+//
+// Hinweis zur Dopplung: dieselben drei Ableitungen stehen noch einmal inline
+// in energieUndGradient(). Das ist Absicht - jene Schleife laeuft zwoelfmal je
+// Bild ueber alle Terme und darf nicht je Term ein Objekt anlegen. Beide
+// Fassungen werden unabhaengig gegen finite Differenzen geprueft, und eine
+// Pruefung vergleicht sie zusaetzlich miteinander.
+
+// Liefert {wert, idx, grad}. idx sind Feldindizes in molekuel.atome, grad die
+// zugehoerigen Ableitungsvektoren [gx,gy,gz] - duenn besetzt, nur 2 bis 4 Atome.
+function innereKoordinate(typ, idx, x) {
+    // Passt die Zahl der Atome nicht zum Typ, greift der Code unten auf
+    // idx[3] = undefined zu, rechnet 3*undefined = NaN und verseucht von da an
+    // Gradient, Optimierer und Koordinaten - lautlos. Deshalb hier hart abfangen.
+    if (!idx || idx.length !== anzahlAtome(typ)) {
+        throw new Error("innereKoordinate: " + typ + " braucht " + anzahlAtome(typ) +
+                        " Atome, bekam " + (idx ? idx.length : 0));
+    }
+    var i = 3 * idx[0], j = 3 * idx[1];
+
+    if (typ === "abstand") {
+        var dx = x[i] - x[j], dy = x[i+1] - x[j+1], dz = x[i+2] - x[j+2];
+        var r = Math.sqrt(dx*dx + dy*dy + dz*dz);
+        if (r < 1e-12) return { wert: 0, idx: idx, grad: [[0,0,0],[0,0,0]] };
+        var ux = dx/r, uy = dy/r, uz = dz/r;
+        return { wert: r, idx: idx, grad: [[ux,uy,uz], [-ux,-uy,-uz]] };
+    }
+
+    if (typ === "winkel") {
+        var k = 3 * idx[2];
+        var ux2 = x[i]-x[j], uy2 = x[i+1]-x[j+1], uz2 = x[i+2]-x[j+2];
+        var wx = x[k]-x[j], wy = x[k+1]-x[j+1], wz = x[k+2]-x[j+2];
+        var lu2 = ux2*ux2+uy2*uy2+uz2*uz2, lw2 = wx*wx+wy*wy+wz*wz;
+        if (lu2 < 1e-16 || lw2 < 1e-16)
+            return { wert: 1, idx: idx, grad: [[0,0,0],[0,0,0],[0,0,0]] };
+        var lu = Math.sqrt(lu2), lw = Math.sqrt(lw2);
+        var c = (ux2*wx + uy2*wy + uz2*wz) / (lu*lw);
+        if (c >  1) c =  1;
+        if (c < -1) c = -1;
+        var iuw = 1/(lu*lw);
+        var gi = [wx*iuw - c*ux2/lu2, wy*iuw - c*uy2/lu2, wz*iuw - c*uz2/lu2];
+        var gk = [ux2*iuw - c*wx/lw2, uy2*iuw - c*wy/lw2, uz2*iuw - c*wz/lw2];
+        return { wert: c, idx: idx,
+                 grad: [gi, [-(gi[0]+gk[0]), -(gi[1]+gk[1]), -(gi[2]+gk[2])], gk] };
+    }
+
+    // dieder - Formel und Vorzeichen muessen mit dem Torsionsterm des
+    // Kraftfelds uebereinstimmen, sonst zieht ein Zwang gegen die Energie.
+    var k2 = 3 * idx[2], l = 3 * idx[3];
+    var b1x = x[j]-x[i],   b1y = x[j+1]-x[i+1],   b1z = x[j+2]-x[i+2];
+    var b2x = x[k2]-x[j],  b2y = x[k2+1]-x[j+1],  b2z = x[k2+2]-x[j+2];
+    var b3x = x[l]-x[k2],  b3y = x[l+1]-x[k2+1],  b3z = x[l+2]-x[k2+2];
+    var n1x = b1y*b2z-b1z*b2y, n1y = b1z*b2x-b1x*b2z, n1z = b1x*b2y-b1y*b2x;
+    var n2x = b2y*b3z-b2z*b3y, n2y = b2z*b3x-b2x*b3z, n2z = b2x*b3y-b2y*b3x;
+    var l1 = n1x*n1x+n1y*n1y+n1z*n1z, l2 = n2x*n2x+n2y*n2y+n2z*n2z;
+    var b2l2 = b2x*b2x+b2y*b2y+b2z*b2z;
+    if (l1 < 1e-14 || l2 < 1e-14 || b2l2 < 1e-14)
+        return { wert: 0, idx: idx, grad: [[0,0,0],[0,0,0],[0,0,0],[0,0,0]] };
+    var b2l = Math.sqrt(b2l2);
+    var dot = n1x*n2x + n1y*n2y + n1z*n2z;
+    var kreuz = (n1y*n2z-n1z*n2y)*b2x + (n1z*n2x-n1x*n2z)*b2y + (n1x*n2y-n1y*n2x)*b2z;
+    var phi = Math.atan2(kreuz/b2l, dot);
+    var fi = -b2l/l1, fl = b2l/l2;
+    var dpi = [fi*n1x, fi*n1y, fi*n1z];
+    var dpl = [fl*n2x, fl*n2y, fl*n2z];
+    var aa = (b1x*b2x + b1y*b2y + b1z*b2z) / b2l2;
+    var bb = (b3x*b2x + b3y*b2y + b3z*b2z) / b2l2;
+    var dpj = [], dpk = [];
+    for (var c2 = 0; c2 < 3; c2++) {
+        dpj.push(-(1+aa)*dpi[c2] + bb*dpl[c2]);
+        dpk.push(aa*dpi[c2] - (1+bb)*dpl[c2]);
+    }
+    return { wert: phi, idx: idx, grad: [dpi, dpj, dpk, dpl] };
+}
+
+// Innen <-> Anzeige. Abstand bleibt Angstroem, Winkel und Dieder werden Grad.
+function nachAussen(typ, wert) {
+    if (typ === "abstand") return wert;
+    if (typ === "winkel")  return Math.acos(Math.max(-1, Math.min(1, wert))) * 180/Math.PI;
+    return wert * 180/Math.PI;
+}
+
+function nachInnen(typ, wert) {
+    if (typ === "abstand") return wert;
+    if (typ === "winkel")  return Math.cos(wert * Math.PI/180);
+    return wert * Math.PI/180;
+}
+
+// Restabweichung. Nur beim Diederwinkel ist sie nicht einfach die Differenz:
+// 179 und -179 Grad liegen zwei Grad auseinander, nicht 358. Ohne die
+// Umwicklung dreht der Zwang bei jedem Durchgang durch 180 Grad den langen Weg.
+function differenz(typ, wert, ziel) {
+    var d = wert - ziel;
+    if (typ === "dieder") return Math.atan2(Math.sin(d), Math.cos(d));
+    return d;
+}
+
+// Wieviele Atome gehoeren zu welcher Groesse?
+function anzahlAtome(typ) {
+    return typ === "abstand" ? 2 : (typ === "winkel" ? 3 : 4);
+}
+
+function typFuerAnzahl(n) {
+    return n === 2 ? "abstand" : (n === 3 ? "winkel" : (n === 4 ? "dieder" : null));
+}
+
+// Bequemer Zugriff ueber Atom-IDs statt Feldindizes.
+function idsZuIndizes(ids) {
+    var idx = [], pos = {};
+    molekuel.atome.forEach(function (a, i) { pos[a.id] = i; });
+    for (var n = 0; n < ids.length; n++) {
+        if (pos[ids[n]] === undefined) return null;
+        idx.push(pos[ids[n]]);
+    }
+    return idx;
+}
+
+function koordinateAusIds(ids) {
+    var typ = typFuerAnzahl(ids.length);
+    if (!typ) return null;
+    var idx = idsZuIndizes(ids);
+    if (!idx) return null;
+    var x = [];
+    molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+    var k = innereKoordinate(typ, idx, x);
+    return { typ: typ, ids: ids.slice(), idx: idx,
+             wert: k.wert, anzeige: nachAussen(typ, k.wert) };
+}
+
+// =====================================================================
+// FRAGMENTE
+// =====================================================================
+// Welche Atome haengen jenseits einer Bindung? Breitensuche ab "ueberId",
+// ohne je ueber "vonId" zurueckzulaufen. Kommt die Suche trotzdem bei vonId
+// heraus, liegt die Bindung in einem Ring - dann gibt es keine Zerlegung, und
+// wer trotzdem "das Fragment" verschoebe, zerrisse den Ring.
+function fragment(vonId, ueberId) {
+    var nachb = nachbarn();
+    var gesehen = {}, schlange = [ueberId];
+    gesehen[ueberId] = 1;
+    while (schlange.length) {
+        var akt = schlange.shift();
+        var nb = nachb[akt] || [];
+        for (var i = 0; i < nb.length; i++) {
+            var n = nb[i].id;
+            if (n === vonId) {
+                if (akt !== ueberId) return null;   // Ring: kein echtes Fragment
+                continue;                           // die Bindung selbst
+            }
+            if (!gesehen[n]) { gesehen[n] = 1; schlange.push(n); }
+        }
+    }
+    return Object.keys(gesehen).map(Number);
+}
+
+// =====================================================================
+// GROESSEN VERSTELLEN
+// =====================================================================
+// Einen Abstand, Winkel oder Diederwinkel auf einen Wert setzen, indem das
+// Fragment jenseits der betroffenen Bindung *starr* mitwandert - so wie in
+// Avogadro. Bewegt wird immer die hintere Seite: bei i-j das j, bei i-j-k das
+// k, bei i-j-k-l alles jenseits der Bindung j-k.
+
+function atomeVerschieben(ids, versatz) {
+    ids.forEach(function (id) {
+        var a = atomNachId(id);
+        if (!a) return;
+        a.x += versatz.x; a.y += versatz.y; a.z += versatz.z;
+    });
+}
+
+function atomeDrehen(ids, ursprung, achse, winkel) {
+    ids.forEach(function (id) {
+        var a = atomNachId(id);
+        if (!a) return;
+        var rel = vSub(v(a.x, a.y, a.z), ursprung);
+        var neu = vDrehen(rel, achse, winkel);
+        a.x = ursprung.x + neu.x; a.y = ursprung.y + neu.y; a.z = ursprung.z + neu.z;
+    });
+}
+
+// Liefert die zu bewegenden Atome. Liegt die Bindung im Ring, gibt es kein
+// Fragment - dann wandert nur das Endatom, und der Aufrufer sagt das dem Nutzer,
+// statt kommentarlos etwas anderes zu tun als verlangt.
+function bewegteAtome(vonId, ueberId) {
+    var f = fragment(vonId, ueberId);
+    if (f) return { ids: f, ganz: true };
+    return { ids: [ueberId], ganz: false };
+}
+
+function setzeKoordinate(ids, zielAnzeige) {
+    var k = koordinateAusIds(ids);
+    if (!k) return { ok: false, text: "Ungueltige Auswahl." };
+    var typ = k.typ;
+    var A = ids.map(atomNachId);
+    if (A.some(function (a) { return !a; })) return { ok: false, text: "Atom fehlt." };
+    var P = A.map(function (a) { return v(a.x, a.y, a.z); });
+
+    if (typ === "abstand") {
+        var richtung = vNorm(vSub(P[1], P[0]));
+        if (vLaenge(richtung) < 1e-9) return { ok: false, text: "Atome liegen aufeinander." };
+        var d = zielAnzeige - k.anzeige;
+        var b = bewegteAtome(ids[0], ids[1]);
+        atomeVerschieben(b.ids, vMal(richtung, d));
+        return { ok: true, ganz: b.ganz };
+    }
+
+    if (typ === "winkel") {
+        var u = vSub(P[0], P[1]), w = vSub(P[2], P[1]);
+        var achse = vNorm(vKreuz(u, w));
+        // Fast lineare Anordnung: die Drehachse ist unbestimmt, irgendeine
+        // Senkrechte auf der Achse tut es dann.
+        if (vLaenge(achse) < 1e-6) achse = irgendeinSenkrechter(vNorm(u));
+        var dw = (zielAnzeige - k.anzeige) * Math.PI / 180;
+        var b2 = bewegteAtome(ids[1], ids[2]);
+        atomeDrehen(b2.ids, P[1], achse, dw);
+        return { ok: true, ganz: b2.ganz };
+    }
+
+    // dieder: Drehung um die mittlere Bindung j-k
+    var achse2 = vNorm(vSub(P[2], P[1]));
+    if (vLaenge(achse2) < 1e-9) return { ok: false, text: "Mittlere Bindung entartet." };
+    var dphi = differenz("dieder", nachInnen("dieder", zielAnzeige), k.wert);
+    var b3 = bewegteAtome(ids[1], ids[2]);
+    atomeDrehen(b3.ids, P[1], achse2, dphi);
+    return { ok: true, ganz: b3.ganz };
+}
+
+// =====================================================================
+// KRAFTFELD (vereinfachtes UFF)
+// =====================================================================
+// Einheiten durchgaengig: Laengen in Angstroem, Energien in kcal/mol,
+// Gradienten in kcal/(mol*A).
+//
+// Bewusst kein volles UFF: das braucht Atomtypen mit Hybridisierung (C_3, C_2,
+// C_R, N_3, ...) und eine grosse Parametertabelle. Hier werden die Parameter aus
+// (Element, Zahl der Bindungspartner, hoechste Bindungsordnung) abgeleitet. Das
+// trifft genau die Faelle, die im Unterricht gebaut werden, und ist eine Tabelle
+// statt einer Typisierungsmaschine.
+
+// UFF-Effektivladungen Z*. Sie gehen in die Bindungskraftkonstante ein.
+var ZSTERN = { H:0.712, He:0.098, Li:1.026, Be:1.565, B:1.755, C:1.912, N:2.544,
+    O:2.300, F:1.735, Ne:0.194, Na:1.081, Mg:1.787, Al:1.792, Si:2.323, P:2.863,
+    S:2.703, Cl:2.348, Ar:0.300, K:1.165, Ca:2.141, Br:2.519, I:2.670, Se:2.430,
+    Ge:2.561, As:2.588, Sn:2.846, Sb:2.704, Te:2.882 };
+function zStern(el) { return ZSTERN[el.symbol] || 2.0; }
+
+// UFF-Lennard-Jones: x = Abstand des Minimums in A, D = Tiefe in kcal/mol.
+var LJ = { H:[2.886,0.044], He:[2.362,0.056], Li:[2.451,0.025], Be:[2.745,0.085],
+    B:[4.083,0.180], C:[3.851,0.105], N:[3.660,0.069], O:[3.500,0.060],
+    F:[3.364,0.050], Ne:[3.243,0.042], Na:[2.983,0.030], Mg:[3.021,0.111],
+    Al:[4.499,0.505], Si:[4.295,0.402], P:[4.147,0.305], S:[4.035,0.274],
+    Cl:[3.947,0.227], Ar:[3.868,0.185], K:[3.812,0.035], Ca:[3.399,0.238],
+    Ge:[4.280,0.379], As:[4.230,0.309], Se:[4.205,0.291], Br:[4.189,0.251],
+    Kr:[4.141,0.220], Sn:[4.392,0.567], Sb:[4.420,0.449], Te:[4.470,0.398],
+    I:[4.500,0.339], Xe:[4.404,0.332] };
+function ljPar(el) { return LJ[el.symbol] || [3.80, 0.10]; }
+
+// UFF-Bindungsradien in A, nach Hybridisierung: [sp3, sp2, sp, aromatisch],
+// dazu die GMP-Elektronegativitaet. Das Kraftfeld benutzt bewusst diese Zahlen
+// und nicht die Kovalenzradien aus den Elementdaten: letztere sind
+// Einfachbindungsradien und taugen zum Bindungenerkennen, geben Mehrfach-
+// bindungen aber viel zu lang (Benzol kaeme auf 1.47 statt 1.39 A). Die
+// Hybridisierung steckt hier in der Bindungsordnung.
+var UFF_R = {
+    H:[0.354,0.354,0.354,0.354,4.528],   Li:[1.336,1.336,1.336,1.336,3.006],
+    Be:[1.074,1.074,1.074,1.074,4.877],  B:[0.838,0.828,0.828,0.828,5.110],
+    C:[0.757,0.732,0.706,0.729,5.343],   N:[0.700,0.685,0.656,0.699,6.899],
+    O:[0.658,0.634,0.639,0.680,8.741],   F:[0.668,0.668,0.668,0.668,10.874],
+    Na:[1.539,1.539,1.539,1.539,2.843],  Mg:[1.421,1.421,1.421,1.421,3.951],
+    Al:[1.244,1.244,1.244,1.244,4.060],  Si:[1.117,1.117,1.117,1.117,4.168],
+    P:[1.101,1.101,1.101,1.101,5.463],   S:[1.064,0.854,0.854,1.077,6.928],
+    Cl:[1.044,1.044,1.044,1.044,8.564],  K:[1.953,1.953,1.953,1.953,2.421],
+    Ca:[1.761,1.761,1.761,1.761,3.231],  Ge:[1.197,1.197,1.197,1.197,4.051],
+    As:[1.211,1.211,1.211,1.211,5.188],  Se:[1.190,1.190,1.190,1.190,6.428],
+    Br:[1.192,1.192,1.192,1.192,7.790],  Sn:[1.399,1.399,1.399,1.399,3.987],
+    Sb:[1.407,1.407,1.407,1.407,4.899],  Te:[1.386,1.386,1.386,1.386,5.816],
+    I:[1.382,1.382,1.382,1.382,6.822]
+};
+
+// Radius und Elektronegativitaet fuer eine gegebene Bindungsordnung.
+function uffRadius(el, ordnung) {
+    var t = UFF_R[el.symbol];
+    if (!t) return [el.rKov, 5.0];          // unbekanntes Element: Kovalenzradius
+    var i = 0;
+    if (ordnung === 1.5)     i = 3;
+    else if (ordnung >= 3)   i = 2;
+    else if (ordnung >= 2)   i = 1;
+    return [t[i], t[4]];
+}
+
+// Gleichgewichtsabstand einer Bindung nach UFF:
+//   r0 = ri + rj + r_BO - r_EN
+// r_BO = -0.1332 (ri+rj) ln(n) verkuerzt Mehrfachbindungen, r_EN verkuerzt
+// polare Bindungen (ohne den Term kaeme O-H auf 1.01 statt 0.99 A).
+function r0Bindung(elA, elB, ordnung) {
+    var A = uffRadius(elA, ordnung), B = uffRadius(elB, ordnung);
+    var ri = A[0], rj = B[0], xi = A[1], xj = B[1];
+    var r = ri + rj;
+    var rBO = -0.1332 * r * Math.log(ordnung || 1);
+    var d = Math.sqrt(xi) - Math.sqrt(xj);
+    var rEN = ri * rj * d * d / (xi * ri + xj * rj);
+    return r + rBO - rEN;
+}
+
+// Idealer Bindungswinkel am Zentralatom. Die Zahl der Bindungspartner allein
+// reicht nicht: Sauerstoff mit zwei Partnern ist gewinkelt (104.5 Grad), nicht
+// linear. Die freien Elektronenpaare stecken deshalb hier in einer kleinen
+// Tabelle je Element - das ist ehrlicher als eine Formel, die sie ignoriert.
+function winkel0(el, partner, maxOrdnung) {
+    var g = Math.PI / 180;
+    switch (el.symbol) {
+        case "O":  return partner <= 2 ? 104.51 * g : 111.3 * g;
+        case "S":  return partner <= 2 ?  92.10 * g : 103.0 * g;
+        case "Se": return partner <= 2 ?  90.60 * g : 100.0 * g;
+        case "Te": return partner <= 2 ?  90.00 * g : 100.0 * g;
+        case "N":  if (partner >= 3) return 106.70 * g;
+                   return maxOrdnung >= 3 ? 180 * g : 120 * g;
+        case "P":  return partner >= 3 ?  93.80 * g : 109.47 * g;
+        case "As": return partner >= 3 ?  92.10 * g : 109.47 * g;
+    }
+    if (partner >= 6) return 90 * g;
+    if (partner === 5) return 90 * g;
+    if (partner >= 4)  return 109.4712206 * g;
+    if (partner === 3) return 120 * g;
+    return 180 * g;                          // zwei Partner: linear (Alkin, CO2)
+}
+
+// Sucht Ringe aus 5 oder 6 Atomen, in denen sich Einfach- und Doppelbindungen
+// abwechseln und jedes Ringatom drei Bindungspartner hat - also Aromaten.
+// Deren Bindungen bekommen fuers Kraftfeld die effektive Ordnung 1.5. Ohne das
+// relaxiert die gezeichnete Kekule-Struktur des Benzols zu abwechselnd 1.41 und
+// 1.55 A statt zu sechs gleichen Bindungen von 1.39 A.
+function aromatischeBindungen() {
+    var nachb = nachbarn();
+    var aromatisch = {};
+
+    function ringSuche(startId, id, tiefe, pfad, benutzt) {
+        if (tiefe > 6) return null;
+        var nb = nachb[id] || [];
+        for (var i = 0; i < nb.length; i++) {
+            var n = nb[i];
+            if (n.id === startId && tiefe >= 5) return pfad.concat([id]);
+            if (pfad.indexOf(n.id) >= 0) continue;
+            var p = atomNachId(n.id);
+            if (!p || (nachb[n.id] || []).length !== 3) continue;   // nur sp2
+            var erg = ringSuche(startId, n.id, tiefe + 1, pfad.concat([id]), benutzt);
+            if (erg) return erg;
+        }
+        return null;
+    }
+
+    molekuel.atome.forEach(function (a) {
+        if ((nachb[a.id] || []).length !== 3) return;
+        var ring = ringSuche(a.id, a.id, 1, [], {});
+        if (!ring || (ring.length !== 5 && ring.length !== 6)) return;
+        // Abwechselnd? Dann ist es ein Aromat im Sinne dieser Naeherung.
+        var ordnungen = [];
+        for (var i = 0; i < ring.length; i++) {
+            var b = bindungZwischen(ring[i], ring[(i + 1) % ring.length]);
+            if (!b) return;
+            ordnungen.push(b.ordnung);
+        }
+        var hatEins = ordnungen.indexOf(1) >= 0, hatZwei = ordnungen.indexOf(2) >= 0;
+        if (!hatEins || !hatZwei) return;
+        if (ordnungen.indexOf(3) >= 0) return;
+        for (var k = 0; k < ring.length; k++) {
+            var bb = bindungZwischen(ring[k], ring[(k + 1) % ring.length]);
+            if (bb) aromatisch[bb.id] = 1;
+        }
+    });
+    return aromatisch;
+}
+
+// ---------------------------------------------------------------------
+// Aus dem Molekuel wird einmal eine Termliste gebaut. Das lohnt sich, weil
+// waehrend der Optimierung hunderte Male dieselbe Topologie ausgewertet wird.
+// ---------------------------------------------------------------------
+function kraftfeldAufbauen() {
+    var at = molekuel.atome;
+    var idx = {};                                  // Atom-ID -> Position im Feld
+    at.forEach(function (a, i) { idx[a.id] = i; });
+
+    var nachb = nachbarn();
+    var aromatisch = aromatischeBindungen();
+    var grad = { bindung: [], winkel: [], torsion: [], vdw: [] };
+
+    // --- Bindungen ---
+    molekuel.bindungen.forEach(function (b) {
+        var i = idx[b.a], j = idx[b.b];
+        if (i === undefined || j === undefined) return;
+        var eA = ELEMENTE[at[i].el], eB = ELEMENTE[at[j].el];
+        var r0 = r0Bindung(eA, eB, aromatisch[b.id] ? 1.5 : b.ordnung);
+        // UFF: k = 664.12 * Zi* Zj* / r0^3  (kcal/(mol*A^2))
+        var k = 664.12 * zStern(eA) * zStern(eB) / (r0 * r0 * r0);
+        grad.bindung.push({ i: i, j: j, r0: r0, k: k });
+    });
+
+    // --- Winkel: jedes Paar von Partnern an einem Zentralatom ---
+    at.forEach(function (a, j) {
+        var nb = nachb[a.id] || [];
+        if (nb.length < 2) return;
+        var el = ELEMENTE[a.el];
+        var maxOrd = 1;
+        nb.forEach(function (n) { if (n.ordnung > maxOrd) maxOrd = n.ordnung; });
+        var w0 = winkel0(el, nb.length, maxOrd);
+        var c0 = Math.cos(w0);
+        // Kraftkonstante in der cos-Formulierung. Die Umrechnung aus einer
+        // harmonischen Konstante K in theta lautet k_cos = K / sin^2(theta0);
+        // bei theta0 = 180 Grad ist das singulaer, deshalb dort gedeckelt.
+        var s2 = Math.max(0.12, 1 - c0 * c0);
+        var K = 0.6 * Math.sqrt(zStern(el)) * 100.0;
+        var k = K / s2;
+        for (var p = 0; p < nb.length; p++)
+        for (var q = p + 1; q < nb.length; q++) {
+            var i = idx[nb[p].id], kk = idx[nb[q].id];
+            if (i === undefined || kk === undefined) continue;
+            grad.winkel.push({ i: i, j: j, k: kk, c0: c0, kf: k });
+        }
+    });
+
+    // --- Torsionen um jede nicht-endstaendige Bindung ---
+    molekuel.bindungen.forEach(function (b) {
+        var nj = nachb[b.a] || [], nk = nachb[b.b] || [];
+        if (nj.length < 2 || nk.length < 2) return;        // endstaendig: nichts zu drehen
+        var j = idx[b.a], k = idx[b.b];
+        if (j === undefined || k === undefined) return;
+
+        // Periodizitaet und Barriere aus der Hybridisierung der Mittelatome.
+        var sp3j = nj.length >= 4, sp3k = nk.length >= 4;
+        var n, phi0, V;
+        if (sp3j && sp3k)      { n = 3; phi0 = Math.PI;      V = 2.5; }  // gestaffelt
+        else if (b.ordnung >= 2 || (!sp3j && !sp3k)) { n = 2; phi0 = Math.PI; V = 10.0; } // planar
+        else                   { n = 6; phi0 = 0;            V = 0.5; }  // sp3-sp2: flach
+        var cn0 = Math.cos(n * phi0);
+
+        // V ist die Barriere der *Bindung*, nicht die eines einzelnen
+        // Torsionswinkels. Um eine C-C-Einfachbindung im Ethan gibt es neun
+        // H-C-C-H-Winkel, und wegen cos(3*(phi+-120 Grad)) = cos(3*phi) zeigen
+        // alle neun gleichzeitig ihr Maximum - sie addieren sich also. Ohne die
+        // Teilung kaeme die Rotationsbarriere des Ethans neunfach heraus
+        // (18.8 statt 2.1 kcal/mol). So macht es UFF auch.
+        var zahlTorsionen = (nj.length - 1) * (nk.length - 1);
+        var vProTerm = V / Math.max(1, zahlTorsionen);
+
+        nj.forEach(function (na) {
+            if (na.id === b.b) return;
+            nk.forEach(function (nd) {
+                if (nd.id === b.a || nd.id === na.id) return;
+                var i = idx[na.id], l = idx[nd.id];
+                if (i === undefined || l === undefined) return;
+                grad.torsion.push({ i: i, j: j, k: k, l: l, n: n, cn0: cn0, V: vProTerm });
+            });
+        });
+    });
+
+    // --- van der Waals: alle Paare ausser 1-2 und 1-3 ---
+    var ausgeschlossen = {};
+    function sperren(p, q) { ausgeschlossen[Math.min(p, q) + ":" + Math.max(p, q)] = 1; }
+    molekuel.bindungen.forEach(function (b) {
+        var i = idx[b.a], j = idx[b.b];
+        if (i !== undefined && j !== undefined) sperren(i, j);
+    });
+    at.forEach(function (a) {                       // 1-3 ueber das Zentralatom
+        var nb = nachb[a.id] || [];
+        for (var p = 0; p < nb.length; p++)
+        for (var q = p + 1; q < nb.length; q++) {
+            var i = idx[nb[p].id], j = idx[nb[q].id];
+            if (i !== undefined && j !== undefined) sperren(i, j);
+        }
+    });
+    for (var i = 0; i < at.length; i++)
+    for (var j = i + 1; j < at.length; j++) {
+        if (ausgeschlossen[i + ":" + j]) continue;
+        var pa = ljPar(ELEMENTE[at[i].el]), pb = ljPar(ELEMENTE[at[j].el]);
+        grad.vdw.push({ i: i, j: j,
+                        x: Math.sqrt(pa[0] * pb[0]),
+                        D: Math.sqrt(pa[1] * pb[1]) });
+    }
+
+    return grad;
+}
+
+// ---------------------------------------------------------------------
+// Energie und analytischer Gradient. x ist ein flaches Feld [x0,y0,z0,x1,...].
+// ---------------------------------------------------------------------
+function energieUndGradient(terme, x, g) {
+    var E = 0, n = x.length;
+    for (var q = 0; q < n; q++) g[q] = 0;
+
+    // --- Bindungsdehnung: E = 1/2 k (r - r0)^2 ---
+    terme.bindung.forEach(function (t) {
+        var i = 3 * t.i, j = 3 * t.j;
+        var dx = x[i] - x[j], dy = x[i+1] - x[j+1], dz = x[i+2] - x[j+2];
+        var r = Math.sqrt(dx*dx + dy*dy + dz*dz);
+        if (r < 1e-8) return;
+        var d = r - t.r0;
+        E += 0.5 * t.k * d * d;
+        var s = t.k * d / r;                 // dE/dr * dr/dx
+        g[i]   += s * dx;  g[i+1] += s * dy;  g[i+2] += s * dz;
+        g[j]   -= s * dx;  g[j+1] -= s * dy;  g[j+2] -= s * dz;
+    });
+
+    // --- Winkelbiegung: E = 1/2 k (cos(theta) - cos(theta0))^2 ---
+    // Bewusst in cos(theta) und nicht in theta: die Ableitung von arccos
+    // enthaelt 1/sin(theta) und explodiert an linearen Fragmenten (CO2, Alkine,
+    // und an jedem frisch hingeklickten Molekuel). In cos ist sie ueberall glatt.
+    terme.winkel.forEach(function (t) {
+        var i = 3 * t.i, j = 3 * t.j, k = 3 * t.k;
+        var ux = x[i] - x[j], uy = x[i+1] - x[j+1], uz = x[i+2] - x[j+2];
+        var wx = x[k] - x[j], wy = x[k+1] - x[j+1], wz = x[k+2] - x[j+2];
+        var lu2 = ux*ux + uy*uy + uz*uz, lw2 = wx*wx + wy*wy + wz*wz;
+        if (lu2 < 1e-12 || lw2 < 1e-12) return;
+        var lu = Math.sqrt(lu2), lw = Math.sqrt(lw2);
+        var pu = ux*wx + uy*wy + uz*wz;
+        var c = pu / (lu * lw);
+        if (c >  1) c =  1;
+        if (c < -1) c = -1;
+        var d = c - t.c0;
+        E += 0.5 * t.kf * d * d;
+        var dEdc = t.kf * d;
+        // dc/du = w/(|u||w|) - c*u/|u|^2   (analog fuer w)
+        var iuw = 1 / (lu * lw);
+        var dcdux = wx * iuw - c * ux / lu2,
+            dcduy = wy * iuw - c * uy / lu2,
+            dcduz = wz * iuw - c * uz / lu2;
+        var dcdwx = ux * iuw - c * wx / lw2,
+            dcdwy = uy * iuw - c * wy / lw2,
+            dcdwz = uz * iuw - c * wz / lw2;
+        g[i]   += dEdc * dcdux;  g[i+1] += dEdc * dcduy;  g[i+2] += dEdc * dcduz;
+        g[k]   += dEdc * dcdwx;  g[k+1] += dEdc * dcdwy;  g[k+2] += dEdc * dcdwz;
+        g[j]   -= dEdc * (dcdux + dcdwx);
+        g[j+1] -= dEdc * (dcduy + dcdwy);
+        g[j+2] -= dEdc * (dcduz + dcdwz);
+    });
+
+    // --- Torsion: E = 1/2 V [1 - cos(n*phi0) cos(n*phi)] ---
+    terme.torsion.forEach(function (t) {
+        var i = 3*t.i, j = 3*t.j, k = 3*t.k, l = 3*t.l;
+        var b1x = x[j]-x[i], b1y = x[j+1]-x[i+1], b1z = x[j+2]-x[i+2];
+        var b2x = x[k]-x[j], b2y = x[k+1]-x[j+1], b2z = x[k+2]-x[j+2];
+        var b3x = x[l]-x[k], b3y = x[l+1]-x[k+1], b3z = x[l+2]-x[k+2];
+
+        var n1x = b1y*b2z - b1z*b2y, n1y = b1z*b2x - b1x*b2z, n1z = b1x*b2y - b1y*b2x;
+        var n2x = b2y*b3z - b2z*b3y, n2y = b2z*b3x - b2x*b3z, n2z = b2x*b3y - b2y*b3x;
+        var l1 = n1x*n1x + n1y*n1y + n1z*n1z;
+        var l2 = n2x*n2x + n2y*n2y + n2z*n2z;
+        var b2l2 = b2x*b2x + b2y*b2y + b2z*b2z;
+        // Kollineare Tripel haben keine definierte Ebene - Term ueberspringen.
+        if (l1 < 1e-10 || l2 < 1e-10 || b2l2 < 1e-10) return;
+        var b2l = Math.sqrt(b2l2);
+
+        var dot = n1x*n2x + n1y*n2y + n1z*n2z;
+        // sin(phi) ueber das Spatprodukt, damit phi das richtige Vorzeichen hat
+        var kreuz = (n1y*n2z - n1z*n2y) * b2x
+                  + (n1z*n2x - n1x*n2z) * b2y
+                  + (n1x*n2y - n1y*n2x) * b2z;
+        var phi = Math.atan2(kreuz / b2l, dot);
+
+        E += 0.5 * t.V * (1 - t.cn0 * Math.cos(t.n * phi));
+        var dEdphi = 0.5 * t.V * t.cn0 * t.n * Math.sin(t.n * phi);
+
+        // Die beiden aeusseren Ableitungen sind die bekannten:
+        //   dphi/dr_i = -|b2|/|n1|^2 * n1 ,  dphi/dr_l = +|b2|/|n2|^2 * n2
+        // Die beiden mittleren folgen aus der Kettenregel ueber b1, b2, b3:
+        //   dphi/dr_j = -(1+a) dphi/dr_i + b dphi/dr_l
+        //   dphi/dr_k =      a dphi/dr_i - (1+b) dphi/dr_l
+        // mit a = (b1.b2)/|b2|^2 und b = (b3.b2)/|b2|^2. Die Vorzeichen hier
+        // sind die Stelle, an der es leicht danebengeht; sie sind gegen finite
+        // Differenzen geprueft (molbau.pruefeGradient).
+        var fi = -b2l / l1, fl = b2l / l2;
+        var dpi = [fi*n1x, fi*n1y, fi*n1z];
+        var dpl = [fl*n2x, fl*n2y, fl*n2z];
+        var a = (b1x*b2x + b1y*b2y + b1z*b2z) / b2l2;
+        var bb = (b3x*b2x + b3y*b2y + b3z*b2z) / b2l2;
+        for (var c2 = 0; c2 < 3; c2++) {
+            var dpj = -(1 + a) * dpi[c2] + bb * dpl[c2];
+            var dpk = a * dpi[c2] - (1 + bb) * dpl[c2];
+            g[i+c2] += dEdphi * dpi[c2];
+            g[j+c2] += dEdphi * dpj;
+            g[k+c2] += dEdphi * dpk;
+            g[l+c2] += dEdphi * dpl[c2];
+        }
+    });
+
+    // --- van der Waals: Lennard-Jones 12-6 ---
+    terme.vdw.forEach(function (t) {
+        var i = 3*t.i, j = 3*t.j;
+        var dx = x[i]-x[j], dy = x[i+1]-x[j+1], dz = x[i+2]-x[j+2];
+        var r2 = dx*dx + dy*dy + dz*dz;
+        if (r2 < 1e-8) return;
+        var r = Math.sqrt(r2);
+        if (r > 12.0) return;                      // Abschneiden: darunter ist LJ < 1e-6
+        var s6 = Math.pow(t.x / r, 6), s12 = s6 * s6;
+        E += t.D * (s12 - 2 * s6);
+        // dE/dr = 12 D (s6 - s12) / r
+        var dEdr = 12 * t.D * (s6 - s12) / r;
+        var s = dEdr / r;
+        g[i]   += s * dx;  g[i+1] += s * dy;  g[i+2] += s * dz;
+        g[j]   -= s * dx;  g[j+1] -= s * dy;  g[j+2] -= s * dz;
+    });
+
+    return E;
+}
+
+// Prueft dq/dx einer inneren Koordinate gegen zentrale finite Differenzen.
+// Dieselbe Methode wie beim Kraftfeld, und aus demselben Grund: ein
+// Vorzeichenfehler hier macht Zwang und Scan still falsch, nicht laut.
+function pruefeKoordGradient(typ, idx) {
+    var x = [];
+    molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+    var k = innereKoordinate(typ, idx, x);
+
+    var skala = 0;
+    k.grad.forEach(function (g) {
+        g.forEach(function (c) { skala = Math.max(skala, Math.abs(c)); });
+    });
+    skala = Math.max(skala, 1e-6);
+
+    var h = 1e-6, schlimmster = 0;
+    for (var n = 0; n < idx.length; n++) {
+        for (var c = 0; c < 3; c++) {
+            var pos = 3 * idx[n] + c, alt = x[pos];
+            x[pos] = alt + h; var wp = innereKoordinate(typ, idx, x).wert;
+            x[pos] = alt - h; var wm = innereKoordinate(typ, idx, x).wert;
+            x[pos] = alt;
+            // Beim Dieder kann zwischen den beiden Auswertungen der Schnitt
+            // bei +-pi liegen; die Umwicklung faengt das ab.
+            var num = (typ === "dieder")
+                ? Math.atan2(Math.sin(wp - wm), Math.cos(wp - wm)) / (2*h)
+                : (wp - wm) / (2*h);
+            var abw = Math.abs(num - k.grad[n][c]) / skala;
+            if (abw > schlimmster) schlimmster = abw;
+        }
+    }
+    return schlimmster;
+}
+
+// =====================================================================
+// ZWANGSBEDINGUNGEN
+// =====================================================================
+// Eine Bedingung haelt eine innere Koordinate auf einem Sollwert fest -
+// exakt, nicht ueber eine Feder. Zwei Bausteine reichen dafuer:
+//   projizieren: der Energiegradient wird in den Unterraum gedreht, der die
+//                Bedingungen unveraendert laesst
+//   SHAKE:       nach dem Ortsschritt wird die unvermeidliche Abweichung
+//                per Newton-Schritt exakt weggerechnet
+// Beide brauchen dieselbe kleine Gram-Matrix, deshalb stehen sie zusammen.
+
+var ZWANG_TOL   = 1e-9;
+var SHAKE_MAX   = 50;
+
+function zwangAnlegen(typ, ids, zielAnzeige) {
+    if (!ids || ids.length !== anzahlAtome(typ)) {
+        throw new Error("Zwang " + typ + " braucht " + anzahlAtome(typ) +
+                        " Atome, bekam " + (ids ? ids.length : 0));
+    }
+    var z = { typ: typ, ids: ids.slice(), ziel: nachInnen(typ, zielAnzeige) };
+    // Die Toleranz muss in dieselben Einheiten wie der Wert. Beim Winkel wird
+    // im Kosinus gerechnet: eine Winkeltoleranz entspricht dort sin(theta)*dtheta.
+    // Nahe 0 und 180 Grad wird das beliebig klein, deshalb der Boden von 0.05 -
+    // sonst waere die Bedingung dort unerreichbar scharf gestellt.
+    z.tol = (typ === "winkel")
+        ? Math.max(Math.abs(Math.sin(zielAnzeige * Math.PI/180)), 0.05) * ZWANG_TOL
+        : ZWANG_TOL;
+    return z;
+}
+
+// Wert, Restabweichung und duenn besetzter Gradient einer Bedingung.
+// eintraege: globaler Komponentenindex (3*Atom+Achse) -> Ableitung.
+function zwangGradient(z, x) {
+    var idx = idsZuIndizes(z.ids);
+    if (!idx) return null;
+    var k = innereKoordinate(z.typ, idx, x);
+    var eintraege = {};
+    k.idx.forEach(function (ai, n) {
+        for (var c = 0; c < 3; c++) eintraege[3*ai + c] = k.grad[n][c];
+    });
+    return { wert: k.wert, eintraege: eintraege,
+             sigma: differenz(z.typ, k.wert, z.ziel) };
+}
+
+function punktDuenn(ea, eb) {
+    var s = 0;
+    for (var k in ea) if (eb[k] !== undefined) s += ea[k] * eb[k];
+    return s;
+}
+
+function punktVoll(ea, vek) {
+    var s = 0;
+    for (var k in ea) s += ea[k] * vek[k];
+    return s;
+}
+
+// Gauss mit Spaltenpivot fuer die kleine Gram-Matrix (hoechstens 6x6).
+function loeseKlein(G, rhs, m) {
+    var A = [], i, j, k;
+    for (i = 0; i < m; i++) { A.push(G[i].slice()); A[i].push(rhs[i]); }
+    for (i = 0; i < m; i++) {
+        var p = i;
+        for (k = i + 1; k < m; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+        if (Math.abs(A[p][i]) < 1e-13) return null;      // linear abhaengig
+        var t = A[i]; A[i] = A[p]; A[p] = t;
+        for (k = i + 1; k < m; k++) {
+            var f = A[k][i] / A[i][i];
+            for (j = i; j <= m; j++) A[k][j] -= f * A[i][j];
+        }
+    }
+    var lsg = new Array(m);
+    for (i = m - 1; i >= 0; i--) {
+        var sum = A[i][m];
+        for (j = i + 1; j < m; j++) sum -= A[i][j] * lsg[j];
+        lsg[i] = sum / A[i][i];
+    }
+    return lsg;
+}
+
+// Baut die Gram-Matrix der Bedingungsgradienten. Bedingungen, die sich Atome
+// teilen, sind nicht orthogonal - deshalb wird das gekoppelte System geloest
+// und nicht nacheinander einzeln projiziert. Einzeln projizieren bricht jeweils
+// die zuvor erfuellte Bedingung wieder auf.
+function gramMatrix(C) {
+    var m = C.length, G = [], a, b, spur = 0;
+    for (a = 0; a < m; a++) {
+        G.push(new Array(m));
+        for (b = 0; b < m; b++) G[a][b] = punktDuenn(C[a].eintraege, C[b].eintraege);
+        spur += G[a][a];
+    }
+    var ridge = 1e-10 * (spur / Math.max(1, m));
+    for (a = 0; a < m; a++) G[a][a] += ridge;
+    return G;
+}
+
+// Projiziert einen Vektor (Gradient oder Geschwindigkeit) in den Tangentialraum.
+// Liefert zusaetzlich die Multiplikatoren: fuer den Energiegradienten ist
+// mult[a] = dE/dq0_a, also die Steigung der Scankurve - eine Groesse, die man
+// sowieso sehen will, und eine unabhaengige Selbstkontrolle.
+function projiziere(vek, C) {
+    var m = C.length;
+    if (!m) return { vek: vek, mult: [] };
+    var rhs = [], a;
+    for (a = 0; a < m; a++) rhs.push(punktVoll(C[a].eintraege, vek));
+    var mult = loeseKlein(gramMatrix(C), rhs, m);
+    if (!mult) return { vek: vek.slice(), mult: new Array(m).fill(0), singulaer: true };
+    var raus = vek.slice();
+    for (a = 0; a < m; a++) {
+        var ea = C[a].eintraege;
+        for (var kk in ea) raus[kk] -= mult[a] * ea[kk];
+    }
+    return { vek: raus, mult: mult };
+}
+
+// Holt x zurueck auf die Zwangsflaeche. Gekoppelter Newton: C wird in jedem
+// Durchgang neu gerechnet, dadurch konvergiert es quadratisch - ueblich sind
+// zwei bis vier Durchgaenge.
+function shakeKorrektur(x, zwaenge) {
+    if (!zwaenge.length) return { ok: true, iter: 0 };
+    for (var iter = 0; iter < SHAKE_MAX; iter++) {
+        var C = [], a, schlimm = 0, schlimmster = 0;
+        for (a = 0; a < zwaenge.length; a++) {
+            var c = zwangGradient(zwaenge[a], x);
+            if (!c) return { ok: false, grund: "Atom der Bedingung fehlt" };
+            C.push(c);
+            var rel = Math.abs(c.sigma) / zwaenge[a].tol;
+            if (rel > schlimm) { schlimm = rel; schlimmster = a; }
+        }
+        if (schlimm <= 1) return { ok: true, iter: iter };
+
+        var rhs = [];
+        for (a = 0; a < C.length; a++) rhs.push(-C[a].sigma);
+        var mu = loeseKlein(gramMatrix(C), rhs, C.length);
+        if (!mu) return { ok: false, grund: "Bedingungen linear abhaengig" };
+        for (a = 0; a < C.length; a++) {
+            var ea = C[a].eintraege;
+            for (var kk in ea) x[kk] += mu[a] * ea[kk];
+        }
+    }
+    return { ok: false, grund: "Zwang nicht erfuellbar (Bedingung " + 1 + ")" };
+}
+
+// =====================================================================
+// OPTIMIERER (FIRE)
+// =====================================================================
+// FIRE statt steilstem Abstieg oder L-BFGS: keine Liniensuche noetig, robust
+// gegen schlechte Startgeometrien - und die sind hier immer schlecht, weil der
+// Nutzer sie mit der Maus hingeklickt hat. Ausserdem laesst sich FIRE
+// schrittweise ausfuehren, sodass man das Molekuel relaxieren *sieht*.
+
+var MAX_VERSCHIEBUNG = 0.15;     // A pro Schritt; faengt explodierende Kraefte ab
+var KRAFT_SCHWELLE   = 0.05;     // kcal/(mol*A), Abbruchkriterium
+var MAX_SCHRITTE     = 4000;
+
+function FireLauf(zwaenge, schwelle, ohneStoerung) {
+    this.zwaenge = zwaenge || [];
+    // Abbruchschwelle fuer |F|max. Einstellbar, weil Pruefungen schaerfer
+    // konvergieren muessen als die Anzeige: bei 0.05 ist eine Bindungslaenge
+    // erst auf etwa 1e-4 A bestimmt, und daran laesst sich nicht ablesen, ob
+    // eine Symmetrie wirklich exakt erhalten blieb.
+    this.schwelle = schwelle || KRAFT_SCHWELLE;
+    this.verlauf = [];          // {schritt, E, maxKraft} je Schritt, fuer den Graphen
+    this.mult = [];             // Lagrange-Multiplikatoren = dE/dq0
+    this.fehler = null;
+    this.terme = kraftfeldAufbauen();
+    this.x = [];
+    var self = this;
+    molekuel.atome.forEach(function (a) { self.x.push(a.x, a.y, a.z); });
+
+    // Stoerung, bevor es losgeht. Frisch abgesaettigte Molekuele sind oft exakt
+    // symmetrisch - Ethan etwa steht ekliptisch, und das ist ein Sattelpunkt:
+    // der Gradient ist dort aus Symmetriegruenden exakt null, und der
+    // Optimierer bliebe fuer immer auf dem Torsionsmaximum sitzen. Die Stoerung
+    // ist aus dem Index abgeleitet statt zufaellig, damit derselbe Startpunkt
+    // immer dasselbe Ergebnis liefert.
+    // 0.04 A und nicht weniger: seit die Torsionsbarriere richtig auf die
+    // Bindung statt auf den Einzelwinkel bezogen wird, ist das Drehmoment am
+    // Sattel neunmal kleiner, und 0.01 A reichten nicht mehr heraus - Ethan
+    // blieb ekliptisch stehen.
+    // Im Scan wird sie abgeschaltet: dort startet jeder Punkt aus der bereits
+    // unsymmetrischen Geometrie des vorigen, und die Stoerung machte die Kurve
+    // nur rauh und den Vorwaerts-Rueckwaerts-Vergleich unmoeglich.
+    if (!ohneStoerung) {
+        for (var q = 0; q < this.x.length; q++) {
+            this.x[q] += 0.04 * Math.sin(12.9898 * (q + 1) * (q + 7));
+        }
+    }
+    this.v  = new Array(this.x.length).fill(0);
+    this.g  = new Array(this.x.length).fill(0);
+    this.dt = 0.05;
+    this.dtMax = 0.25;
+    this.alpha = 0.1;
+    this.seitNegativ = 0;
+    this.schritt = 0;
+    this.E = 0;
+    this.maxKraft = Infinity;
+
+    // Die Startgeometrie liegt im Allgemeinen nicht auf der Zwangsflaeche -
+    // erst recht nicht nach der Stoerung oben. Also vor dem ersten Schritt
+    // daraufziehen, sonst optimiert der erste Schritt von einem Punkt aus,
+    // den es gar nicht geben darf.
+    if (this.zwaenge.length) {
+        var r = shakeKorrektur(this.x, this.zwaenge);
+        if (!r.ok) this.fehler = r.grund;
+    }
+}
+
+// Reihenfolge der Schritte ist hier nicht Geschmack, sondern Voraussetzung
+// der Richtigkeit:
+//   1. E und g am zwangserfuellten x
+//   2. Bedingungsgradienten, Gradient projizieren
+//   3. FIRE ausschliesslich mit dem projizierten Gradienten
+//   4./5. Geschwindigkeitsschritt, danach v projizieren (am alten x)
+//   6./7. Ortsschritt mit Deckelung
+//   8. SHAKE zurueck auf die Flaeche
+//   9. v erneut projizieren - die Flaeche ist gekruemmt, am neuen x liegt der
+//      Tangentialraum anders
+// Wird vor Schritt 3 nicht projiziert, treibt die Zwangskomponente den
+// P<=0-Rueckfall und FIRE kommt nicht vom Fleck.
+FireLauf.prototype.einSchritt = function () {
+    var x = this.x, v = this.v, g = this.g, n = x.length;
+    if (this.fehler) return true;
+    this.E = energieUndGradient(this.terme, x, g);
+
+    // Gradient in den Tangentialraum der Bedingungen drehen.
+    var C = null, gt = g;
+    if (this.zwaenge.length) {
+        C = [];
+        for (var a = 0; a < this.zwaenge.length; a++) {
+            var cg = zwangGradient(this.zwaenge[a], x);
+            if (!cg) { this.fehler = "Atom der Bedingung fehlt"; return true; }
+            C.push(cg);
+        }
+        var pr = projiziere(g, C);
+        gt = pr.vek;
+        this.mult = pr.mult;
+    }
+
+    // Leistung P = F . v  (F = -gt). Der Konvergenztest laeuft ueber den
+    // *projizierten* Gradienten: die Zwangskraft ist am Ziel legitim von null
+    // verschieden, wer den rohen prueft, konvergiert nie.
+    var P = 0, maxF = 0, i;
+    for (i = 0; i < n; i++) {
+        P -= gt[i] * v[i];
+        var af = Math.abs(gt[i]);
+        if (af > maxF) maxF = af;
+    }
+    this.maxKraft = maxF;
+    this.verlauf.push({ schritt: this.schritt, E: this.E, maxKraft: maxF });
+    if (maxF < this.schwelle) return true;                  // konvergiert
+
+    if (P > 0) {
+        this.seitNegativ++;
+        if (this.seitNegativ > 5) {
+            this.dt = Math.min(this.dt * 1.1, this.dtMax);
+            this.alpha *= 0.99;
+        }
+    } else {
+        // Bergauf gelaufen: anhalten, kleiner werden, neu anfangen.
+        for (i = 0; i < n; i++) v[i] = 0;
+        this.dt *= 0.5;
+        this.alpha = 0.1;
+        this.seitNegativ = 0;
+    }
+
+    // Geschwindigkeit Richtung Kraft mischen (das "inertial" in FIRE)
+    var normV = 0, normF = 0;
+    for (i = 0; i < n; i++) { normV += v[i]*v[i]; normF += gt[i]*gt[i]; }
+    normV = Math.sqrt(normV); normF = Math.sqrt(normF);
+    if (normF > 1e-12) {
+        for (i = 0; i < n; i++)
+            v[i] = (1 - this.alpha) * v[i] - this.alpha * normV * gt[i] / normF;
+    }
+
+    // Halber Euler-Schritt, dann Ort. Masse = 1 fuer alle Atome: es geht um die
+    // Geometrie, nicht um Dynamik, und gleiche Massen konvergieren gleichmaessiger.
+    for (i = 0; i < n; i++) v[i] -= this.dt * gt[i];
+
+    // Geschwindigkeit mitprojizieren (RATTLE-artig). Ohne das wuerde SHAKE die
+    // Komponente laengs der Bedingung jeden Schritt stillschweigend wieder
+    // wegraeumen: die wirkliche Verschiebung waere kleiner als dt*v, FIRE
+    // zaehlte trotzdem erfolgreiche Schritte hoch, dt wuechse fuer eine
+    // Bewegung, die nie stattfand - und der erste tangentiale Schritt flaege
+    // aus dem Bild.
+    if (C) { this.v = v = projiziere(v, C).vek; }
+
+    // Verschiebung deckeln. Ohne das wirft ein Paar uebereinander liegender
+    // Atome (LJ ~ r^-12) das Molekuel beim ersten Schritt aus dem Bild.
+    var maxD = 0;
+    for (i = 0; i < n; i++) { var d = Math.abs(this.dt * v[i]); if (d > maxD) maxD = d; }
+    var skal = maxD > MAX_VERSCHIEBUNG ? MAX_VERSCHIEBUNG / maxD : 1;
+    for (i = 0; i < n; i++) x[i] += this.dt * v[i] * skal;
+
+    if (this.zwaenge.length) {
+        var korr = shakeKorrektur(x, this.zwaenge);
+        if (!korr.ok) {
+            // Einmal mit halbem Zeitschritt und ohne Impuls nachfassen; hilft
+            // das auch nicht, lieber ehrlich abbrechen als still etwas
+            // Falsches ausgeben.
+            this.dt *= 0.5;
+            for (i = 0; i < n; i++) this.v[i] = 0;
+            if (!shakeKorrektur(x, this.zwaenge).ok) {
+                this.fehler = korr.grund;
+                return true;
+            }
+        }
+        // Am neuen Ort liegt der Tangentialraum anders.
+        var C2 = [];
+        for (var b = 0; b < this.zwaenge.length; b++) {
+            var cg2 = zwangGradient(this.zwaenge[b], x);
+            if (cg2) C2.push(cg2);
+        }
+        if (C2.length === this.zwaenge.length) this.v = projiziere(this.v, C2).vek;
+    }
+
+    this.schritt++;
+    return this.schritt >= MAX_SCHRITTE;
+};
+
+FireLauf.prototype.zurueckschreiben = function () {
+    var x = this.x;
+    molekuel.atome.forEach(function (a, i) {
+        a.x = x[3*i]; a.y = x[3*i+1]; a.z = x[3*i+2];
+    });
+};
+
+// ---------------------------------------------------------------------
+// Gradientenpruefung. Von Hand in der Konsole aufzurufen: molbau.pruefeGradient()
+// Ohne diese Pruefung optimiert man frueher oder spaeter still gegen eine andere
+// Energie als die angezeigte - der Fehler faellt sonst erst an der Geometrie auf.
+// ---------------------------------------------------------------------
+function pruefeGradient() {
+    if (molekuel.atome.length < 3) { console.warn("Zu wenige Atome."); return; }
+    var terme = kraftfeldAufbauen();
+    var x = [], g = [];
+    molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+    for (var q = 0; q < x.length; q++) g[q] = 0;
+    energieUndGradient(terme, x, g);
+
+    // Bezugsgroesse ist der groesste Gradientenbetrag im ganzen Molekuel, nicht
+    // der Wert der einzelnen Komponente: an einer Komponente, die zufaellig nahe
+    // null liegt, wuerde sonst jedes Rundungsbit als riesiger relativer Fehler
+    // erscheinen - die Pruefung schluege bei perfekt richtigem Code Alarm.
+    var skala = 0;
+    for (var q2 = 0; q2 < g.length; q2++) skala = Math.max(skala, Math.abs(g[q2]));
+    skala = Math.max(skala, 1e-3);
+
+    var h = 1e-5, gHilf = [], schlimmster = 0, wo = -1;
+    for (var i = 0; i < x.length; i++) {
+        var alt = x[i];
+        x[i] = alt + h; var Ep = energieUndGradient(terme, x, gHilf);
+        x[i] = alt - h; var Em = energieUndGradient(terme, x, gHilf);
+        x[i] = alt;
+        var num = (Ep - Em) / (2 * h);
+        var abw = Math.abs(num - g[i]) / skala;
+        if (abw > schlimmster) { schlimmster = abw; wo = i; }
+    }
+    console.log("Gradientenpruefung: groesste Abweichung " + schlimmster.toExponential(2) +
+                " (bezogen auf |g|max = " + skala.toFixed(3) + ") bei Atom " +
+                Math.floor(wo / 3) + ", Richtung " + "xyz"[wo % 3]);
+    return schlimmster;
+}
+
+// =====================================================================
+// SCAN
+// =====================================================================
+// Eine Bedingung wird von einem Startwert zu einem Endwert gefahren; an jedem
+// Punkt werden alle uebrigen Freiheitsgrade zwangsoptimiert. Als Zustands-
+// automat gebaut, damit er haeppchenweise im Zeichentakt laufen kann und man
+// das Molekuel dabei wandern sieht.
+
+function Scan(bedingungen, nr, start, ende, punkte, schwelle) {
+    this.zwaenge = bedingungen.map(function (b) {
+        return zwangAnlegen(b.typ, b.ids, b.wert);
+    });
+    this.nr      = nr;              // welche Bedingung gefahren wird
+    this.start   = start;
+    this.ende    = ende;
+    this.n       = Math.max(2, punkte | 0);
+    this.schwelle = schwelle || KRAFT_SCHWELLE;
+    this.maxProPunkt = 3000;
+    this.i       = 0;
+    this.zustand = "NEU";
+    this.lauf    = null;
+    this.punkte  = [];
+    this.bilder  = [];              // Trajektorie, je Punkt ein XYZ-Bild
+    this.fehler  = null;
+}
+
+Scan.prototype.sollwert = function (i) {
+    return this.start + (this.ende - this.start) * i / (this.n - 1);
+};
+
+// Ein Takt: entweder ein Zustandswechsel oder ein FIRE-Schritt.
+// Liefert true, wenn der Scan fertig oder gescheitert ist.
+Scan.prototype.einSchritt = function () {
+    if (this.zustand === "ENDE" || this.zustand === "FEHLER") return true;
+
+    if (this.zustand === "NEU") {
+        var soll = this.sollwert(this.i);
+        var z = this.zwaenge[this.nr];
+        z.ziel = nachInnen(z.typ, soll);
+        if (z.typ === "winkel") {
+            z.tol = Math.max(Math.abs(Math.sin(soll * Math.PI/180)), 0.05) * ZWANG_TOL;
+        }
+        // Startgeometrie ist die konvergierte des vorigen Punktes - das haelt
+        // den Scan stetig, statt an jedem Punkt in ein anderes Minimum zu fallen.
+        this.lauf = new FireLauf(this.zwaenge, this.schwelle, true);
+        if (this.lauf.fehler) { this.fehler = this.lauf.fehler; this.zustand = "FEHLER"; return true; }
+        this.zustand = "OPT";
+        return false;
+    }
+
+    var fertig = this.lauf.einSchritt();
+    if (this.lauf.fehler) { this.fehler = this.lauf.fehler; this.zustand = "FEHLER"; return true; }
+    if (fertig || this.lauf.schritt >= this.maxProPunkt) {
+        this.lauf.zurueckschreiben();
+        this.punktSichern(fertig && this.lauf.maxKraft < this.schwelle);
+        this.i++;
+        this.zustand = (this.i < this.n) ? "NEU" : "ENDE";
+    }
+    return false;
+};
+
+Scan.prototype.punktSichern = function (konvergiert) {
+    var z = this.zwaenge[this.nr];
+    var k = koordinateAusIds(z.ids);
+    var soll = this.sollwert(this.i);
+    this.punkte.push({
+        soll: soll,
+        ist:  k ? k.anzeige : NaN,
+        E:    this.lauf.E,
+        mult: this.lauf.mult.slice(),
+        schritte: this.lauf.schritt,
+        konvergiert: !!konvergiert
+    });
+    this.bilder.push(xyzSchreiben(
+        "Scan " + soll.toFixed(4) + "   E = " + this.lauf.E.toFixed(6) + " kcal/mol"));
+};
+
+Scan.prototype.alsCsv = function () {
+    var z = this.zwaenge[this.nr];
+    var einheit = z.typ === "abstand" ? "A" : "Grad";
+    var zeilen = ["# Scan ueber " + z.typ + " (" + einheit + ")",
+                  "soll;ist;E_kcal_pro_mol;dE_dq;schritte;konvergiert"];
+    this.punkte.forEach(function (p) {
+        zeilen.push([p.soll.toFixed(6), p.ist.toFixed(6), p.E.toFixed(6),
+                     (p.mult[0] === undefined ? "" : p.mult[0].toFixed(6)),
+                     p.schritte, p.konvergiert ? "ja" : "nein"].join(";"));
+    });
+    return zeilen.join("\n") + "\n";
+};
+
+Scan.prototype.alsTrajektorie = function () { return this.bilder.join(""); };
+
+// =====================================================================
+// DARSTELLUNG
+// =====================================================================
+var ansicht   = document.getElementById("ansicht");
+var szene     = new THREE.Scene();
+var kamera    = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+var renderer  = new THREE.WebGLRenderer({ antialias: true });
+var wurzel    = new THREE.Group();          // alles Molekuelhafte haengt hier drunter
+var atomNetze = [];                         // {id, mesh}
+var bindNetze = [];                         // {id, teile:[mesh,...]}
+
+szene.background = new THREE.Color(0xe8ecf0);
+szene.add(wurzel);
+renderer.setPixelRatio(window.devicePixelRatio || 1);
+ansicht.appendChild(renderer.domElement);
+
+// Beleuchtung: ein Hauptlicht schraeg von vorn, ein schwaches Gegenlicht, damit
+// abgewandte Kugeln nicht schwarz absaufen, plus Umgebungslicht.
+szene.add(new THREE.AmbientLight(0xffffff, 0.55));
+var licht1 = new THREE.DirectionalLight(0xffffff, 0.75); licht1.position.set(1, 1.2, 1.6);
+var licht2 = new THREE.DirectionalLight(0xffffff, 0.28); licht2.position.set(-1, -0.6, -1);
+szene.add(licht1); szene.add(licht2);
+
+// Geometrien einmal bauen und teilen - 200 Atome mit je eigener Kugelgeometrie
+// waeren 200 Puffer auf der Grafikkarte fuer immer dieselbe Kugel.
+var KUGEL   = new THREE.SphereGeometry(1, 24, 16);
+var ZYLINDER= new THREE.CylinderGeometry(1, 1, 1, 14, 1, true);
+var materialCache = {};
+
+function materialFuer(farbe) {
+    if (!materialCache[farbe]) {
+        materialCache[farbe] = new THREE.MeshPhongMaterial({
+            color: farbe, shininess: 55, specular: 0x333333
+        });
+    }
+    return materialCache[farbe];
+}
+var MAT_AUSWAHL = new THREE.MeshPhongMaterial({ color: 0xffcc00, emissive: 0x554400, shininess: 70 });
+
+function kugelRadius(el) { return 0.25 * el.rKov + 0.16; }
+var BIND_RADIUS = 0.10;
+
+function szeneLeeren() {
+    while (wurzel.children.length) wurzel.remove(wurzel.children[0]);
+    atomNetze = []; bindNetze = [];
+}
+
+// Baut die komplette Szene neu. Wird bei jeder Topologieaenderung gerufen -
+// bei 200 Atomen ist das unter einer Millisekunde und spart jede Buchfuehrung
+// darueber, welches Netz zu welchem Atom gehoert.
+function szeneAufbauen() {
+    szeneLeeren();
+    molekuel.atome.forEach(function (a) {
+        var el = ELEMENTE[a.el];
+        var m = new THREE.Mesh(KUGEL, materialFuer(el.farbe));
+        var r = kugelRadius(el);
+        m.scale.set(r, r, r);
+        m.position.set(a.x, a.y, a.z);
+        m.userData = { typ: "atom", id: a.id };
+        wurzel.add(m);
+        atomNetze.push({ id: a.id, mesh: m });
+    });
+    // nachbarn() einmal fuer alle Bindungen, nicht einmal pro Bindung.
+    var nachb = nachbarn();
+    molekuel.bindungen.forEach(function (b) { bindungBauen(b, nachb); });
+    auswahlAufraeumen();
+    auswahlZeigen();
+    document.getElementById("leerhinweis").style.display =
+        molekuel.atome.length ? "none" : "block";
+}
+
+// Versatzrichtung fuer Mehrfachbindungen: senkrecht zur Bindungsachse, aber in
+// der Ebene der Nachbaratome. Damit liegen die beiden Striche einer C=C im
+// Benzolring in der Ringebene und nicht quer dazu.
+function versatzRichtung(a1, a2, nachb) {
+    var achse = vNorm(vSub(v(a2.x, a2.y, a2.z), v(a1.x, a1.y, a1.z)));
+    var ref = null;
+    var kand = (nachb[a1.id] || []).filter(function (n) { return n.id !== a2.id; })
+        .concat((nachb[a2.id] || []).filter(function (n) { return n.id !== a1.id; }));
+    for (var i = 0; i < kand.length; i++) {
+        var p = atomNachId(kand[i].id);
+        if (!p) continue;
+        var rv = vSub(v(p.x, p.y, p.z), v(a1.x, a1.y, a1.z));
+        var senk = vSub(rv, vMal(achse, vPunkt(rv, achse)));   // Anteil quer zur Achse
+        if (vLaenge(senk) > 1e-3) { ref = vNorm(senk); break; }
+    }
+    return ref || irgendeinSenkrechter(achse);
+}
+
+function bindungBauen(b, nachb) {
+    var a1 = atomNachId(b.a), a2 = atomNachId(b.b);
+    if (!a1 || !a2) return;
+    var quer = versatzRichtung(a1, a2, nachb);
+    var teile = [];
+    var abst = b.ordnung === 1 ? 0 : (b.ordnung === 2 ? 0.14 : 0.18);
+    var radius = b.ordnung === 1 ? BIND_RADIUS : BIND_RADIUS * 0.66;
+
+    for (var s = 0; s < b.ordnung; s++) {
+        var versch = (s - (b.ordnung - 1) / 2) * 2 * abst;
+        // Jede Bindung besteht aus zwei Haelften in den Farben der beiden Atome -
+        // so sieht man auch ohne Beschriftung, welches Element wo sitzt.
+        [[a1, a2], [a2, a1]].forEach(function (paar) {
+            var m = new THREE.Mesh(ZYLINDER, materialFuer(ELEMENTE[paar[0].el].farbe));
+            m.userData = { typ: "bindung", id: b.id };
+            m.scale.x = m.scale.z = radius;
+            wurzel.add(m);
+            teile.push({ mesh: m, von: paar[0].id, nach: paar[1].id, versch: versch, quer: quer });
+        });
+    }
+    bindNetze.push({ id: b.id, teile: teile });
+    bindungenAusrichten(bindNetze[bindNetze.length - 1]);
+}
+
+var HOCH = new THREE.Vector3(0, 1, 0);
+var tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpR = new THREE.Vector3();
+
+function bindungenAusrichten(eintrag) {
+    eintrag.teile.forEach(function (t) {
+        var p1 = atomNachId(t.von), p2 = atomNachId(t.nach);
+        if (!p1 || !p2) return;
+        var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2, mz = (p1.z + p2.z) / 2;
+        tmpA.set(p1.x + t.quer.x * t.versch, p1.y + t.quer.y * t.versch, p1.z + t.quer.z * t.versch);
+        tmpB.set(mx + t.quer.x * t.versch,   my + t.quer.y * t.versch,   mz + t.quer.z * t.versch);
+        tmpR.subVectors(tmpB, tmpA);
+        var len = tmpR.length();
+        if (len < 1e-6) { t.mesh.visible = false; return; }
+        t.mesh.visible = true;
+        t.mesh.scale.y = len;
+        t.mesh.position.set((tmpA.x + tmpB.x) / 2, (tmpA.y + tmpB.y) / 2, (tmpA.z + tmpB.z) / 2);
+        t.mesh.quaternion.setFromUnitVectors(HOCH, tmpR.normalize());
+    });
+}
+
+// Nur Positionen nachziehen - waehrend der Optimierung aendert sich die
+// Topologie nicht, da waere ein kompletter Neuaufbau je Bild Verschwendung.
+function positionenAktualisieren() {
+    atomNetze.forEach(function (an) {
+        var a = atomNachId(an.id);
+        if (a) an.mesh.position.set(a.x, a.y, a.z);
+    });
+    bindNetze.forEach(bindungenAusrichten);
+}
+
+function auswahlZeigen() {
+    atomNetze.forEach(function (an) {
+        var a = atomNachId(an.id);
+        if (!a) return;
+        an.mesh.material = (auswahl.atome.indexOf(an.id) >= 0)
+            ? MAT_AUSWAHL : materialFuer(ELEMENTE[a.el].farbe);
+    });
+    if (typeof messwertAktualisieren === "function") messwertAktualisieren();
+}
+
+// =====================================================================
+// KAMERASTEUERUNG
+// =====================================================================
+// Selbst geschrieben, weil OrbitControls in three/examples/jsm liegt und ein
+// ES-Modul ist - das laedt der Browser unter file:// nicht.
+// Drehteller statt Trackball: die Hochachse bleibt oben, damit man sich in
+// einem grossen Molekuel nicht verliert.
+
+var blick = {
+    ziel:   new THREE.Vector3(0, 0, 0),
+    radius: 12,
+    theta:  Math.PI * 0.35,     // Polarwinkel, von +y aus
+    phi:    Math.PI * 0.25      // Azimut
+};
+
+function kameraSetzen() {
+    var st = Math.sin(blick.theta), ct = Math.cos(blick.theta);
+    kamera.position.set(
+        blick.ziel.x + blick.radius * st * Math.sin(blick.phi),
+        blick.ziel.y + blick.radius * ct,
+        blick.ziel.z + blick.radius * st * Math.cos(blick.phi)
+    );
+    kamera.lookAt(blick.ziel);
+}
+
+function ansichtAnpassen() {
+    var b = ansicht.clientWidth, h = ansicht.clientHeight;
+    if (!b || !h) return;
+    kamera.aspect = b / h;
+    kamera.updateProjectionMatrix();
+    // Ohne CSS-Groesse (dritter Parameter false) waere die Leinwand auf einem
+    // Retina-Schirm doppelt so gross wie ihr Platz im Layout.
+    renderer.setSize(b, h);
+}
+
+// Legt Zielpunkt und Abstand so, dass das ganze Molekuel ins Bild passt.
+function einpassen() {
+    if (!molekuel.atome.length) { blick.ziel.set(0, 0, 0); blick.radius = 12; return; }
+    var mx = 0, my = 0, mz = 0;
+    molekuel.atome.forEach(function (a) { mx += a.x; my += a.y; mz += a.z; });
+    var n = molekuel.atome.length;
+    blick.ziel.set(mx / n, my / n, mz / n);
+    var maxD = 0;
+    molekuel.atome.forEach(function (a) {
+        var d = Math.sqrt(Math.pow(a.x - blick.ziel.x, 2) +
+                          Math.pow(a.y - blick.ziel.y, 2) +
+                          Math.pow(a.z - blick.ziel.z, 2));
+        if (d > maxD) maxD = d;
+    });
+    blick.radius = Math.max(5, (maxD + 2.5) / Math.tan(kamera.fov * Math.PI / 360) * 0.9);
+}
+
+// =====================================================================
+// AUSWAHL UND WERKZEUGE
+// =====================================================================
+var werkzeug = "zeichnen";
+var gewaehltesElement = 6;          // Kohlenstoff, das haeufigste Startatom
+// Die Auswahl ist eine *geordnete* Liste von Atom-IDs. Die Reihenfolge ist
+// nicht Zierde: beim Diederwinkel haengt das Vorzeichen daran, welches Atom
+// zuerst angeklickt wurde. Mehr als vier ergeben keine innere Koordinate,
+// deshalb faellt ab dem fuenften das aelteste heraus.
+var AUSWAHL_MAX = 4;
+var auswahl = { atome: [], bindung: null };
+
+function auswahlLeeren() {
+    auswahl.atome.length = 0;
+    auswahl.bindung = null;
+}
+
+function auswahlSetzen(id) {
+    auswahl.atome = [id];
+    auswahl.bindung = null;
+}
+
+// Klick im Messwerkzeug: noch nicht gewaehlt -> dazu, schon gewaehlt -> heraus.
+function auswahlUmschalten(id) {
+    var i = auswahl.atome.indexOf(id);
+    if (i >= 0) { auswahl.atome.splice(i, 1); return; }
+    auswahl.atome.push(id);
+    if (auswahl.atome.length > AUSWAHL_MAX) auswahl.atome.shift();
+}
+
+// Geloeschte Atome duerfen nicht als Karteileichen in der Auswahl bleiben.
+function auswahlAufraeumen() {
+    auswahl.atome = auswahl.atome.filter(function (id) { return !!atomNachId(id); });
+    if (auswahl.bindung !== null &&
+        !molekuel.bindungen.some(function (b) { return b.id === auswahl.bindung; })) {
+        auswahl.bindung = null;
+    }
+}
+var strahl = new THREE.Raycaster();
+var zeigerNdc = new THREE.Vector2();
+
+// Gummiband waehrend eines Bindungszugs
+var gummiGeo = new THREE.BufferGeometry().setFromPoints(
+    [new THREE.Vector3(), new THREE.Vector3()]);
+var gummi = new THREE.Line(gummiGeo,
+    new THREE.LineDashedMaterial({ color: 0x2c6fb5, dashSize: 0.18, gapSize: 0.12 }));
+gummi.visible = false;
+szene.add(gummi);
+
+function zeigerSetzen(ev) {
+    var r = renderer.domElement.getBoundingClientRect();
+    zeigerNdc.x =  ((ev.clientX - r.left) / r.width)  * 2 - 1;
+    zeigerNdc.y = -((ev.clientY - r.top)  / r.height) * 2 + 1;
+}
+
+function treffer(ev) {
+    zeigerSetzen(ev);
+    // Frisch erzeugte Netze haben ihre Weltmatrix noch nicht - die entsteht erst
+    // beim naechsten Zeichnen. Wer unmittelbar nach szeneAufbauen() einen Strahl
+    // schickt, traefe sonst Kugeln, die rechnerisch noch alle im Ursprung mit
+    // Radius 1 liegen. Einmal auffrischen kostet nichts und macht das Picken
+    // unabhaengig vom Bildtakt.
+    wurzel.updateMatrixWorld(true);
+    strahl.setFromCamera(zeigerNdc, kamera);
+    var tr = strahl.intersectObjects(wurzel.children, false);
+    for (var i = 0; i < tr.length; i++) {
+        var u = tr[i].object.userData;
+        if (u && u.typ) return { typ: u.typ, id: u.id, punkt: tr[i].point };
+    }
+    return null;
+}
+
+// Bildschirmpunkt -> 3D. Die Tiefe ist die Ebene durch den Blickpunkt senkrecht
+// zur Blickrichtung. Jede andere Wahl fuehlt sich zufaellig an, weil das neue
+// Atom dann vor oder hinter dem Molekuel landet, ohne dass man es sieht.
+var ebene = new THREE.Plane();
+var trefferPunkt = new THREE.Vector3();
+function punktAufEbene(ev) {
+    zeigerSetzen(ev);
+    strahl.setFromCamera(zeigerNdc, kamera);
+    var normale = new THREE.Vector3();
+    kamera.getWorldDirection(normale);
+    ebene.setFromNormalAndCoplanarPoint(normale, blick.ziel);
+    var p = strahl.ray.intersectPlane(ebene, trefferPunkt);
+    return p ? p.clone() : blick.ziel.clone();
+}
+
+var maus = { unten: false, x0: 0, y0: 0, bewegt: false, modus: null, quelle: null,
+             schwelle: 4, verbraucht: false, zeigerId: null };
+
+// Ab wievielen Pixeln aus einem Tippen ein Ziehen wird. Fuer die Maus reichen
+// vier; ein Finger wackelt beim Antippen regelmaessig um zehn und mehr, und mit
+// dem Mauswert galt auf dem Tablet praktisch jede Beruehrung als Ziehen - man
+// konnte deshalb dort ueberhaupt kein Atom setzen.
+var SCHWELLE_MAUS   = 4;
+var SCHWELLE_FINGER = 14;
+
+// Langes Druecken ersetzt auf dem Tablet den Rechtsklick (den es dort nicht gibt).
+var LANGDRUCK_MS = 550;
+var langdruckUhr = null;
+
+// Alle gerade aufliegenden Zeiger. Zwei davon heissen: Kneifen zum Zoomen und
+// Schieben mit zwei Fingern - ohne das gaebe es auf dem Tablet keine
+// Moeglichkeit zu zoomen, weil es kein Mausrad gibt.
+var aktiveZeiger = {};
+var zeigerZahl = 0;
+var kneifen = null;
+
+function langdruckAbbrechen() {
+    if (langdruckUhr) { clearTimeout(langdruckUhr); langdruckUhr = null; }
+}
+
+// Bricht eine laufende Einfinger-Geste ab, ohne sie auszufuehren. Wird
+// gebraucht, sobald ein zweiter Finger dazukommt oder das System die Folge
+// abbricht.
+function gesteAbbrechen() {
+    langdruckAbbrechen();
+    maus.unten = false; maus.modus = null; maus.quelle = null;
+    maus.verbraucht = false; maus.zeigerId = null;
+    gummi.visible = false;
+}
+
+function zeigerAbstand() {
+    var ids = Object.keys(aktiveZeiger);
+    if (ids.length < 2) return null;
+    var a = aktiveZeiger[ids[0]], b = aktiveZeiger[ids[1]];
+    var dx = a.x - b.x, dy = a.y - b.y;
+    return { d: Math.sqrt(dx * dx + dy * dy), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+}
+
+renderer.domElement.addEventListener("pointerdown", function (ev) {
+    ev.preventDefault();
+    // Wirft NotFoundError, wenn die pointerId nicht zu einem aktiven Zeiger
+    // gehoert - etwa bei synthetischen Ereignissen. Kein Grund abzubrechen.
+    try { renderer.domElement.setPointerCapture(ev.pointerId); } catch (e) {}
+
+    if (!(ev.pointerId in aktiveZeiger)) zeigerZahl++;
+    aktiveZeiger[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+
+    // Zweiter Finger: die angefangene Einfinger-Geste verfaellt, ab jetzt wird
+    // gekniffen. Sonst setzte das Loslassen des ersten Fingers noch ein Atom.
+    if (zeigerZahl >= 2) {
+        gesteAbbrechen();
+        kneifen = zeigerAbstand();
+        return;
+    }
+    kneifen = null;
+
+    maus.unten = true; maus.bewegt = false; maus.verbraucht = false;
+    maus.zeigerId = ev.pointerId;
+    maus.schwelle = (ev.pointerType === "touch") ? SCHWELLE_FINGER : SCHWELLE_MAUS;
+    maus.x0 = ev.clientX; maus.y0 = ev.clientY;
+    // Der Puffer fuer getippte Elementsymbole endet hier. Sonst waere "c",
+    // klicken, "o" innerhalb der Pufferzeit das Symbol "co" - und statt
+    // Sauerstoff kaeme Cobalt. Ein Klick heisst: die Wahl ist verbraucht.
+    tippPuffer = "";
+    var t = treffer(ev);
+    maus.quelle = t;
+
+    // Rechte Taste loescht - aber erst beim Loslassen ohne Bewegung, damit ein
+    // Ziehen mit rechts weiterhin die Ansicht dreht.
+    // Bewusst nur ev.button === 2 und nicht das contextmenu-Ereignis: auf dem
+    // Mac ist Strg+Klick ebenfalls ein Rechtsklick, und Strg ist hier mit dem
+    // Verschieben der Ansicht belegt. Ueber die Tastennummer bleiben beide
+    // Gesten sauber getrennt.
+    if (ev.button === 2) { maus.modus = "evtlLoeschen"; return; }
+    if (ev.button === 1 || ev.ctrlKey || ev.metaKey) { maus.modus = "schwenken"; return; }
+    if (t && t.typ === "atom" && ev.shiftKey) {
+        maus.modus = "verschieben";
+        merken();                    // Schnappschuss vor dem Zug, nicht danach
+        return;
+    }
+    // Langes Druecken mit dem Finger loescht - das Tablet kennt keinen
+    // Rechtsklick. Der Zeitgeber wird von jeder Bewegung ueber die Schwelle
+    // und von jedem Loslassen wieder abgeraeumt.
+    if (ev.pointerType === "touch" && t) {
+        langdruckAbbrechen();
+        langdruckUhr = setTimeout(function () {
+            langdruckUhr = null;
+            if (!maus.unten || maus.bewegt) return;
+            merken();
+            if (t.typ === "atom") loescheAtomMitWasserstoffen(t.id);
+            else                  loescheBindung(t.id);
+            auswahlLeeren();
+            nachBearbeitung();
+            melde("geloescht");
+            maus.verbraucht = true;      // das folgende pointerup tut nichts mehr
+            gummi.visible = false;
+        }, LANGDRUCK_MS);
+    }
+
+    if (t && t.typ === "atom" && werkzeug === "zeichnen") { maus.modus = "evtlBindung"; return; }
+    // Im Verschiebe-Werkzeug zieht man an einem Atom der Auswahl die ganze
+    // Auswahl mit - das ist der Fragmentzug.
+    if (werkzeug === "schieben" && t && t.typ === "atom" &&
+        auswahl.atome.indexOf(t.id) >= 0) {
+        maus.modus = "fragmentZiehen";
+        maus.letzter = punktAufEbene(ev);
+        merken();
+        return;
+    }
+    maus.modus = "drehen";
+});
+
+renderer.domElement.addEventListener("pointermove", function (ev) {
+    if (ev.pointerId in aktiveZeiger) {
+        aktiveZeiger[ev.pointerId].x = ev.clientX;
+        aktiveZeiger[ev.pointerId].y = ev.clientY;
+    }
+
+    // Zwei Finger: Abstand steuert den Zoom, ihr Mittelpunkt schiebt die Ansicht.
+    if (zeigerZahl >= 2) {
+        var jetzt = zeigerAbstand();
+        if (kneifen && jetzt && jetzt.d > 1 && kneifen.d > 1) {
+            blick.radius *= kneifen.d / jetzt.d;
+            blick.radius = Math.max(1.5, Math.min(400, blick.radius));
+            var f = blick.radius * 0.0018;
+            var re = new THREE.Vector3(), ho = new THREE.Vector3();
+            kamera.matrixWorld.extractBasis(re, ho, new THREE.Vector3());
+            blick.ziel.addScaledVector(re, -(jetzt.mx - kneifen.mx) * f);
+            blick.ziel.addScaledVector(ho,  (jetzt.my - kneifen.my) * f);
+            kameraSetzen();
+        }
+        kneifen = jetzt;
+        return;
+    }
+
+    if (!maus.unten || maus.verbraucht) return;
+    var dx = ev.clientX - maus.x0, dy = ev.clientY - maus.y0;
+    if (!maus.bewegt && Math.abs(dx) + Math.abs(dy) > maus.schwelle) {
+        maus.bewegt = true;
+        langdruckAbbrechen();        // Ziehen ist kein langes Druecken
+    }
+    if (!maus.bewegt) return;
+
+    if (maus.modus === "evtlBindung") maus.modus = "bindung";
+    if (maus.modus === "evtlLoeschen") maus.modus = "drehen";
+
+    if (maus.modus === "drehen") {
+        blick.phi   -= dx * 0.008;
+        blick.theta -= dy * 0.008;
+        // Nicht ueber die Pole hinaus, sonst kippt das Bild.
+        blick.theta = Math.max(0.05, Math.min(Math.PI - 0.05, blick.theta));
+        maus.x0 = ev.clientX; maus.y0 = ev.clientY;
+        kameraSetzen();
+    } else if (maus.modus === "schwenken") {
+        var faktor = blick.radius * 0.0018;
+        var rechts = new THREE.Vector3(), hoch = new THREE.Vector3();
+        kamera.matrixWorld.extractBasis(rechts, hoch, new THREE.Vector3());
+        blick.ziel.addScaledVector(rechts, -dx * faktor);
+        blick.ziel.addScaledVector(hoch,    dy * faktor);
+        maus.x0 = ev.clientX; maus.y0 = ev.clientY;
+        kameraSetzen();
+    } else if (maus.modus === "fragmentZiehen") {
+        // Starre Verschiebung in der Bildebene: die Differenz zweier
+        // aufeinanderfolgender Punkte auf der Tiefenebene.
+        var jetzt = punktAufEbene(ev);
+        var versatz = vSub(v(jetzt.x, jetzt.y, jetzt.z),
+                           v(maus.letzter.x, maus.letzter.y, maus.letzter.z));
+        atomeVerschieben(auswahl.atome, versatz);
+        maus.letzter = jetzt;
+        positionenAktualisieren();
+        messwertAktualisieren();
+    } else if (maus.modus === "verschieben" && maus.quelle) {
+        var p = punktAufEbene(ev);
+        var a = atomNachId(maus.quelle.id);
+        if (a) { a.x = p.x; a.y = p.y; a.z = p.z; positionenAktualisieren(); }
+    } else if (maus.modus === "bindung" && maus.quelle) {
+        var q = atomNachId(maus.quelle.id);
+        var ziel = punktAufEbene(ev);
+        var t2 = treffer(ev);
+        if (t2 && t2.typ === "atom" && t2.id !== maus.quelle.id) {
+            var za = atomNachId(t2.id);
+            ziel.set(za.x, za.y, za.z);
+        }
+        if (q) {
+            gummiGeo.setFromPoints([new THREE.Vector3(q.x, q.y, q.z), ziel]);
+            gummi.computeLineDistances();
+            gummi.visible = true;
+        }
+    }
+});
+
+// Ein Zeiger geht weg - egal ob regulaer oder weil das System die Folge
+// abbricht. Die Buchfuehrung muss in beiden Faellen stimmen, sonst bleibt
+// zeigerZahl stehen und die Flaeche reagiert nie wieder.
+function zeigerWeg(ev) {
+    if (ev.pointerId in aktiveZeiger) { delete aktiveZeiger[ev.pointerId]; zeigerZahl--; }
+    if (zeigerZahl < 0) zeigerZahl = 0;
+    if (zeigerZahl < 2) kneifen = null;
+}
+
+renderer.domElement.addEventListener("pointerup", function (ev) {
+    var warKneifen = zeigerZahl >= 2;
+    zeigerWeg(ev);
+    langdruckAbbrechen();
+    // Nach dem Kneifen hebt man die Finger nacheinander; keiner davon ist ein
+    // Tippen, sonst saesse nach jedem Zoomen ein neues Atom im Bild.
+    if (warKneifen) { gesteAbbrechen(); return; }
+
+    if (!maus.unten) return;
+    maus.unten = false;
+    gummi.visible = false;
+    var modus = maus.modus, quelle = maus.quelle, bewegt = maus.bewegt;
+    var verbraucht = maus.verbraucht;
+    maus.modus = null; maus.quelle = null; maus.verbraucht = false;
+    if (verbraucht) return;          // langes Druecken hat schon geloescht
+
+    if (modus === "verschieben" || modus === "fragmentZiehen") {
+        statusAktualisieren(); return;
+    }
+
+    if (modus === "bindung" && bewegt && quelle) {
+        var t = treffer(ev);
+        merken();
+        if (t && t.typ === "atom" && t.id !== quelle.id) {
+            // Auf ein vorhandenes Atom gezogen: binden, oder Ordnung erhoehen.
+            var vorhanden = bindungZwischen(quelle.id, t.id);
+            if (vorhanden) vorhanden.ordnung = vorhanden.ordnung % 3 + 1;
+            else neueBindung(quelle.id, t.id, 1);
+        } else if (!t) {
+            // Ins Leere gezogen: neues Atom dort, gleich gebunden.
+            var p = punktAufEbene(ev);
+            var q = atomNachId(quelle.id);
+            var el = ELEMENTE[gewaehltesElement];
+            // Auf den idealen Bindungsabstand zusammenziehen - sonst haengt das
+            // Atom genau dort, wo die Maus zufaellig losgelassen wurde.
+            var richtung = vNorm(vSub(v(p.x, p.y, p.z), v(q.x, q.y, q.z)));
+            var laenge = ELEMENTE[q.el].rKov + el.rKov;
+            var neu = neuesAtom(gewaehltesElement,
+                q.x + richtung.x * laenge, q.y + richtung.y * laenge, q.z + richtung.z * laenge);
+            neueBindung(q.id, neu.id, 1);
+        }
+        nachBearbeitung();
+        return;
+    }
+
+    if (modus === "evtlLoeschen") {           // Rechtsklick ohne Bewegung
+        if (bewegt) return;
+        var tr2 = treffer(ev);
+        if (!tr2) return;                     // ins Leere gezielt: nichts tun
+        merken();
+        if (tr2.typ === "atom") loescheAtomMitWasserstoffen(tr2.id);
+        else                    loescheBindung(tr2.id);
+        auswahlLeeren();
+        nachBearbeitung();
+        return;
+    }
+
+    if (bewegt) return;                       // war ein Drehen/Schwenken, kein Klick
+
+    // ---- reiner Klick ----
+    var tr = treffer(ev);
+    if (werkzeug === "loeschen") {
+        if (tr) {
+            merken();
+            if (tr.typ === "atom") loescheAtomMitWasserstoffen(tr.id);
+            else                   loescheBindung(tr.id);
+            auswahlLeeren();
+            nachBearbeitung();
+        }
+        return;
+    }
+
+    if (werkzeug === "messen") {
+        // Atome sammeln, nochmal antippen nimmt wieder heraus.
+        if (tr && tr.typ === "atom") auswahlUmschalten(tr.id);
+        else if (!tr) auswahlLeeren();
+        auswahlZeigen();
+        return;
+    }
+
+    if (werkzeug === "schieben") {
+        if (tr && tr.typ === "bindung") fragmentWaehlen(tr.id, tr.punkt);
+        else if (tr && tr.typ === "atom") { auswahlSetzen(tr.id); auswahlZeigen(); }
+        else { auswahlLeeren(); auswahlZeigen(); }
+        return;
+    }
+
+    if (tr && tr.typ === "bindung") {
+        merken();
+        var b = molekuel.bindungen.filter(function (x) { return x.id === tr.id; })[0];
+        if (b) b.ordnung = b.ordnung % 3 + 1;
+        nachBearbeitung();
+        return;
+    }
+
+    if (tr && tr.typ === "atom") {
+        var a = atomNachId(tr.id);
+        auswahlSetzen(tr.id);
+        // Im Zeichenwerkzeug wird das angeklickte Atom zum gewaehlten Element.
+        // So korrigiert man ein falsch gesetztes Atom, ohne es zu loeschen und
+        // neu zu binden - die Bindungen bleiben stehen. Hat es das Element
+        // schon, bleibt es beim blossen Auswaehlen (kein leerer Undo-Schritt).
+        if (werkzeug === "zeichnen" && a && a.el !== gewaehltesElement) {
+            merken();
+            var vorher = ELEMENTE[a.el].name;
+            a.el = gewaehltesElement;
+            nachBearbeitung();                // zieht die Wasserstoffe nach
+            melde(vorher + " wurde zu " + ELEMENTE[gewaehltesElement].name);
+        } else {
+            auswahlZeigen();
+            if (a) melde(ELEMENTE[a.el].name + " ausgewaehlt");
+        }
+        return;
+    }
+
+    if (werkzeug === "zeichnen") {            // Klick ins Leere setzt ein Atom
+        merken();
+        var pp = punktAufEbene(ev);
+        neuesAtom(gewaehltesElement, pp.x, pp.y, pp.z);
+        if (molekuel.atome.length === 1) { einpassen(); kameraSetzen(); }
+        nachBearbeitung();
+    } else {
+        auswahlLeeren();
+        auswahlZeigen();
+    }
+});
+
+// Safari bricht Zeigerfolgen von sich aus ab - bei einer Systemgeste, einem
+// Anruf, einer Mitteilung. Ohne diesen Empfaenger bliebe maus.unten haengen,
+// es kaeme nie ein pointerup, und die Flaeche reagierte bis zum Neuladen nicht
+// mehr. Das war auf dem Tablet die zweite Ursache dafuer, dass sich keine Atome
+// setzen liessen.
+renderer.domElement.addEventListener("pointercancel", function (ev) {
+    zeigerWeg(ev);
+    gesteAbbrechen();
+});
+
+// Ohne das klappt bei jedem Rechtsklick das Browsermenue auf und verdeckt
+// genau die Stelle, an der gerade gearbeitet wird.
+renderer.domElement.addEventListener("contextmenu", function (ev) {
+    ev.preventDefault();
+});
+
+renderer.domElement.addEventListener("wheel", function (ev) {
+    ev.preventDefault();
+    blick.radius *= Math.pow(1.0015, ev.deltaY);
+    blick.radius = Math.max(1.5, Math.min(400, blick.radius));
+    kameraSetzen();
+}, { passive: false });
+
+// Nach jeder Aenderung an der Topologie: H nachziehen, Szene neu, Status neu.
+function nachBearbeitung() {
+    if (document.getElementById("autoH").checked) wasserstoffAbsaettigen();
+    szeneAufbauen();
+    statusAktualisieren();
+}
+
+// =====================================================================
+// MESSEN - Anzeige und Etiketten
+// =====================================================================
+var etikettenEbene = document.getElementById("etiketten");
+var messLinien = null;                 // gestrichelter Linienzug der Messung
+
+function messLinienZeigen(ids) {
+    if (messLinien) { szene.remove(messLinien); messLinien = null; }
+    if (ids.length < 2) return;
+    var punkte = [];
+    for (var i = 0; i < ids.length; i++) {
+        var a = atomNachId(ids[i]);
+        if (!a) return;
+        punkte.push(new THREE.Vector3(a.x, a.y, a.z));
+    }
+    var geo = new THREE.BufferGeometry().setFromPoints(punkte);
+    messLinien = new THREE.Line(geo, new THREE.LineDashedMaterial({
+        color: 0x1a1a1a, dashSize: 0.12, gapSize: 0.08 }));
+    messLinien.computeLineDistances();
+    szene.add(messLinien);
+}
+
+// project() rechnet mit kamera.matrixWorldInverse, und die wird erst beim
+// Zeichnen erneuert. Wer unmittelbar nach kameraSetzen() projiziert - etwa um
+// ein Etikett zu setzen - bekaeme sonst die Bildschirmlage der *vorigen*
+// Kamerastellung. Einmal auffrischen kostet nichts.
+function kameraMatrizenFrisch() {
+    kamera.updateMatrixWorld();
+    kamera.matrixWorldInverse.copy(kamera.matrixWorld).invert();
+}
+
+// Weltpunkt -> Pixel in der Ansicht. Die Etiketten sind HTML und keine Textur:
+// damit bleiben sie in jeder Zoomstufe scharf und lesen sich wie der Rest der
+// Oberflaeche.
+function aufSchirm(p) {
+    kameraMatrizenFrisch();
+    var vek = new THREE.Vector3(p.x, p.y, p.z).project(kamera);
+    var r = renderer.domElement.getBoundingClientRect();
+    var b = ansicht.getBoundingClientRect();
+    return { x: (vek.x + 1) / 2 * r.width + (r.left - b.left),
+             y: (1 - vek.y) / 2 * r.height + (r.top - b.top),
+             sichtbar: vek.z < 1 };
+}
+
+function etikettenZeichnen() {
+    etikettenEbene.innerHTML = "";
+    var ids = auswahl.atome;
+    if (!ids.length || werkzeug !== "messen") return;
+
+    ids.forEach(function (id, n) {
+        var a = atomNachId(id);
+        if (!a) return;
+        var s = aufSchirm(a);
+        if (!s.sichtbar) return;
+        var d = document.createElement("div");
+        d.className = "ziffer";
+        d.textContent = n + 1;
+        d.style.left = (s.x + 14) + "px";
+        d.style.top  = (s.y - 14) + "px";
+        etikettenEbene.appendChild(d);
+    });
+
+    var k = koordinateAusIds(ids);
+    if (!k) return;
+    // Das Etikett sitzt am Schwerpunkt der beteiligten Atome.
+    var mx = 0, my = 0, mz = 0, zahl = 0;
+    ids.forEach(function (id) {
+        var a = atomNachId(id);
+        if (a) { mx += a.x; my += a.y; mz += a.z; zahl++; }
+    });
+    var sp = aufSchirm({ x: mx/zahl, y: my/zahl, z: mz/zahl });
+    if (!sp.sichtbar) return;
+    var e = document.createElement("div");
+    e.className = "etikett";
+    e.textContent = messText(k);
+    e.style.left = sp.x + "px";
+    e.style.top  = sp.y + "px";
+    etikettenEbene.appendChild(e);
+}
+
+function messText(k) {
+    return k.typ === "abstand" ? k.anzeige.toFixed(3) + " A"
+                               : k.anzeige.toFixed(1) + " Grad";
+}
+
+var MESS_NAME = { abstand: "Abstand", winkel: "Winkel", dieder: "Diederwinkel" };
+
+function messwertAktualisieren() {
+    var ids = auswahl.atome;
+    var kette = document.getElementById("messAuswahl");
+    if (!kette) return;                      // vor dem Aufbau der Oberflaeche
+
+    kette.innerHTML = "";
+    ids.forEach(function (id, n) {
+        var a = atomNachId(id);
+        if (!a) return;
+        var el = ELEMENTE[a.el];
+        var g = document.createElement("span");
+        g.className = "glied";
+        g.innerHTML = '<span class="nr">' + (n+1) + '</span>' +
+                      '<span class="punkt" style="background:' + el.farbeHex + '"></span>' +
+                      el.symbol;
+        kette.appendChild(g);
+    });
+
+    var k = koordinateAusIds(ids);
+    var zeile = document.getElementById("messZeile");
+    var knoepfe = document.getElementById("messKnoepfe");
+    var hinweis = document.getElementById("messHinweis");
+    if (k) {
+        zeile.style.display = "flex";
+        knoepfe.style.display = "flex";
+        hinweis.style.display = "none";
+        document.getElementById("messName").textContent = MESS_NAME[k.typ];
+        document.getElementById("messEinheit").textContent = k.typ === "abstand" ? "A" : "Grad";
+        var feld = document.getElementById("messWert");
+        if (document.activeElement !== feld) {
+            feld.value = k.anzeige.toFixed(k.typ === "abstand" ? 4 : 2);
+        }
+        feld.step = k.typ === "abstand" ? 0.01 : 1;
+    } else {
+        zeile.style.display = "none";
+        knoepfe.style.display = ids.length ? "flex" : "none";
+        hinweis.style.display = ids.length ? "none" : "block";
+    }
+
+    messLinienZeigen(werkzeug === "messen" ? ids : []);
+    etikettenZeichnen();
+}
+
+// =====================================================================
+// VERSCHIEBEN
+// =====================================================================
+// Klick auf eine Bindung waehlt das Fragment auf der angeklickten Seite:
+// naeher am Trefferpunkt liegt das Atom, dessen Seite gemeint ist.
+function fragmentWaehlen(bindungId, punkt) {
+    var b = molekuel.bindungen.filter(function (x) { return x.id === bindungId; })[0];
+    if (!b) return;
+    var a1 = atomNachId(b.a), a2 = atomNachId(b.b);
+    if (!a1 || !a2) return;
+    var d1 = Math.pow(punkt.x-a1.x,2) + Math.pow(punkt.y-a1.y,2) + Math.pow(punkt.z-a1.z,2);
+    var d2 = Math.pow(punkt.x-a2.x,2) + Math.pow(punkt.y-a2.y,2) + Math.pow(punkt.z-a2.z,2);
+    var nah = d1 < d2 ? a1 : a2, fern = d1 < d2 ? a2 : a1;
+
+    var f = fragment(fern.id, nah.id);
+    if (!f) {
+        melde("Die Bindung liegt im Ring - es gibt kein abtrennbares Fragment.", true);
+        return;
+    }
+    auswahl.atome = f;
+    auswahl.bindung = bindungId;
+    auswahlZeigen();
+    melde(f.length + (f.length === 1 ? " Atom" : " Atome") + " gewaehlt");
+}
+
+// =====================================================================
+// PERIODENSYSTEM
+// =====================================================================
+// Reines CSS-Grid mit 18 Spalten. Spalte und Zeile stehen als Gruppe/Periode in
+// den Elementdaten: aus der Ordnungszahl allein laesst sich die Position nicht
+// ausrechnen, ohne die Lanthanoide und Actinoide von Hand zu behandeln - zwei
+// Zahlen pro Element sind billiger und lesbarer als jede Formel dafuer.
+
+function pseAufbauen() {
+    var wrap = document.getElementById("pse");
+    wrap.innerHTML = "";
+
+    function zelle(el, spalte, zeile) {
+        var b = document.createElement("button");
+        b.className = "el";
+        b.type = "button";
+        b.style.gridColumn = spalte;
+        b.style.gridRow = zeile;
+        b.dataset.z = el.z;
+        b.title = el.name + " (" + el.symbol + ", Z = " + el.z + ")\n" +
+                  "Kovalenzradius " + el.rKov.toFixed(2) + " A" +
+                  (el.valenz ? "\nUebliche Bindungszahl " + el.valenz : "");
+        b.innerHTML = '<span class="ord">' + el.z + '</span>' +
+                      '<span class="sym">' + el.symbol + '</span>' +
+                      '<span class="balken" style="background:' + el.farbeHex + '"></span>';
+        b.addEventListener("click", function () { elementWaehlen(el.z); });
+        wrap.appendChild(b);
+        return b;
+    }
+
+    ELEMENTE.forEach(function (el) {
+        if (!el || !el.gruppe) return;
+        zelle(el, el.gruppe, el.periode);
+    });
+
+    var luecke = document.createElement("div");
+    luecke.className = "luecke";
+    luecke.style.gridRow = 8;
+    wrap.appendChild(luecke);
+
+    ELEMENTE.forEach(function (el) {
+        if (!el || el.gruppe) return;
+        // f-Block: Lanthanoide in Zeile 9, Actinoide in Zeile 10, jeweils ab Spalte 3.
+        var zeile = el.z <= 71 ? 9 : 10;
+        var spalte = (el.z <= 71 ? el.z - 57 : el.z - 89) + 3;
+        zelle(el, spalte, zeile);
+    });
+}
+
+function elementWaehlen(z) {
+    gewaehltesElement = z;
+    var el = ELEMENTE[z];
+    document.getElementById("pseWahl").textContent = "- " + el.name + " (" + el.symbol + ")";
+    Array.prototype.forEach.call(document.querySelectorAll("#pse .el"), function (b) {
+        b.classList.toggle("gewaehlt", parseInt(b.dataset.z, 10) === z);
+    });
+}
+
+// =====================================================================
+// EXPORT
+// =====================================================================
+var BOHR = 1.8897261246257702;      // A -> Bohr
+
+function ladung()        { return parseInt(document.getElementById("ladung").value, 10) || 0; }
+function multiplizitaet(){ return Math.max(1, parseInt(document.getElementById("multiplizitaet").value, 10) || 1); }
+
+// TURBOMOLE: Koordinaten in Bohr, Symbol klein und hinten. Format geprueft
+// gegen eine echte coord-Datei aus Chemische_Bindung/MO-Theorie/calculations/co.
+function alsTurbomole() {
+    var z = ["$coord"];
+    molekuel.atome.forEach(function (a) {
+        z.push(f(a.x * BOHR, 22, 14) + f(a.y * BOHR, 22, 14) + f(a.z * BOHR, 22, 14) +
+               "  " + ELEMENTE[a.el].symbol.toLowerCase());
+    });
+    z.push("$end");
+    return z.join("\n") + "\n";
+}
+
+// MADNESS moldft. "units angstrom" wird unterstuetzt (molecule.cc wandelt
+// intern in atomare Einheiten um); ohne die Zeile waeren die Zahlen Bohr.
+function alsMadness() {
+    var z = ["dft", "  xc hf", "  charge " + ladung(), "end", "", "geometry", "  units angstrom"];
+    molekuel.atome.forEach(function (a) {
+        z.push("  " + ELEMENTE[a.el].symbol.toLowerCase().padEnd(3) +
+               f(a.x, 16, 8) + f(a.y, 16, 8) + f(a.z, 16, 8));
+    });
+    z.push("end");
+    return z.join("\n") + "\n";
+}
+
+function alsPsi4() {
+    var z = ["# erzeugt vom Molekuelbaukasten", "",
+             "molecule {", "  " + ladung() + " " + multiplizitaet()];
+    molekuel.atome.forEach(function (a) {
+        z.push("  " + ELEMENTE[a.el].symbol.padEnd(3) +
+               f(a.x, 16, 8) + f(a.y, 16, 8) + f(a.z, 16, 8));
+    });
+    z.push("  units angstrom", "}", "",
+           "set basis def2-SVP", "energy('scf')", "");
+    return z.join("\n");
+}
+
+// Herunterladen ohne fetch: Blob plus ein unsichtbarer Verweis. fetch und
+// XMLHttpRequest sind unter file:// gesperrt, deshalb geht es nur so.
+function herunterladen(dateiname, inhalt) {
+    var blob = new Blob([inhalt], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = dateiname;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    melde(dateiname + " gespeichert");
+}
+
+function basisName() {
+    var t = document.getElementById("summenformel").textContent.replace(/[^A-Za-z0-9]/g, "");
+    return t || "molekuel";
+}
+
+// =====================================================================
+// DATEIEN LESEN
+// =====================================================================
+function dateiVerarbeiten(datei) {
+    var leser = new FileReader();       // FileReader, nicht fetch - siehe oben
+    leser.onload = function () {
+        try {
+            var erg = xyzLesen(String(leser.result));
+            merken();
+            molekuelSetzen(erg.atome, true);
+            einpassen(); kameraSetzen();
+            szeneAufbauen(); statusAktualisieren();
+            var txt = datei.name + ": " + erg.atome.length + " Atome";
+            if (erg.atome.length !== erg.erwartet)
+                txt += " (Kopfzeile nannte " + erg.erwartet + ")";
+            if (erg.unbekannt.length)
+                txt += ", unbekannt: " + erg.unbekannt.slice(0, 4).join(", ");
+            melde(txt);
+        } catch (e) {
+            melde(e.message, true);
+        }
+    };
+    leser.onerror = function () { melde("Datei konnte nicht gelesen werden.", true); };
+    leser.readAsText(datei);
+}
+
+window.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+window.addEventListener("drop", function (ev) {
+    ev.preventDefault();
+    if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length)
+        dateiVerarbeiten(ev.dataTransfer.files[0]);
+});
+
+// =====================================================================
+// STATUS
+// =====================================================================
+var meldungsUhr = null;
+function melde(text, fehler) {
+    var m = document.getElementById("meldung");
+    m.textContent = text || "";
+    m.className = fehler ? "fehler" : "";
+    if (meldungsUhr) clearTimeout(meldungsUhr);
+    if (text) meldungsUhr = setTimeout(function () { m.textContent = ""; m.className = ""; }, 6000);
+}
+
+function statusAktualisieren() {
+    document.getElementById("summenformel").innerHTML = summenformel() || "&ndash;";
+    var n = molekuel.atome.length;
+    document.getElementById("atomzahl").textContent =
+        n + (n === 1 ? " Atom" : " Atome") + ", " + molekuel.bindungen.length +
+        (molekuel.bindungen.length === 1 ? " Bindung" : " Bindungen");
+    document.getElementById("btnUndo").disabled = !undoStapel.length;
+    document.getElementById("btnRedo").disabled = !redoStapel.length;
+    if (!laeuft) energieAnzeigen();
+}
+
+function energieAnzeigen(E) {
+    var feld = document.getElementById("energie");
+    if (molekuel.atome.length < 2) { feld.textContent = ""; return; }
+    if (E === undefined) {
+        // Der van-der-Waals-Teil ist quadratisch in der Atomzahl. Nach einem
+        // Import mit ein paar tausend Atomen wuerde das Neuberechnen bei jeder
+        // Kleinigkeit spuerbar haengen; dann lieber nichts anzeigen als ruckeln.
+        if (molekuel.atome.length > 400) { feld.textContent = ""; return; }
+        var terme = kraftfeldAufbauen(), x = [], g = [];
+        molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+        E = energieUndGradient(terme, x, g);
+    }
+    feld.textContent = "E = " + E.toFixed(2) + " kcal/mol";
+}
+
+// =====================================================================
+// OPTIMIERUNG STEUERN
+// =====================================================================
+var lauf = null, laeuft = false;
+var SCHRITTE_PRO_BILD = 12;         // so viele FIRE-Schritte je gezeichnetem Bild
+
+function optimierungStarten() {
+    if (molekuel.atome.length < 2) { melde("Zu wenig Atome zum Optimieren.", true); return; }
+    merken();
+    lauf = new FireLauf(zwaengeBauen());
+    if (lauf.fehler) { melde(lauf.fehler, true); lauf = null; return; }
+    laeuft = true;
+    letzterScan = null;
+    document.getElementById("btnOpt").textContent = "Anhalten";
+    schubladeOeffnen("Energieverlauf");
+}
+
+function optimierungStoppen(grund) {
+    if (lauf) { lauf.zurueckschreiben(); positionenAktualisieren(); }
+    laeuft = false;
+    document.getElementById("btnOpt").textContent = "Optimieren";
+    if (lauf) {
+        energieAnzeigen(lauf.E);
+        letzterVerlauf = lauf.verlauf;
+        var zusatz = lauf.zwaenge.length ? " (" + lauf.zwaenge.length + " Zwang)" : "";
+        melde((lauf.fehler ? lauf.fehler : grund) + " nach " + lauf.schritt +
+              " Schritten, |F|max = " + lauf.maxKraft.toFixed(3) + zusatz,
+              !!lauf.fehler);
+        document.getElementById("schubladeInfo").textContent =
+            lauf.verlauf.length + " Schritte, E = " + lauf.E.toFixed(3) + " kcal/mol";
+        graphZeichnen(); tabelleZeichnen();
+    }
+    lauf = null;
+    statusAktualisieren();
+}
+
+// Die Schritte laufen haeppchenweise im Zeichentakt. Das haelt die Oberflaeche
+// bedienbar und macht das Relaxieren sichtbar - didaktisch der eigentliche Punkt.
+function optimierungsTakt() {
+    if (!laeuft || !lauf) return;
+    var fertig = false;
+    for (var i = 0; i < SCHRITTE_PRO_BILD && !fertig; i++) fertig = lauf.einSchritt();
+    lauf.zurueckschreiben();
+    positionenAktualisieren();
+    energieAnzeigen(lauf.E);
+    letzterVerlauf = lauf.verlauf;
+    graphZeichnen();
+    if (fertig) {
+        optimierungStoppen(lauf.maxKraft < KRAFT_SCHWELLE ? "Konvergiert" : "Abgebrochen");
+    }
+}
+
+// =====================================================================
+// ZWANGSBEDINGUNGEN UND SCAN - Oberflaeche
+// =====================================================================
+var zwaengeUI = [];          // [{typ, ids, wert}] - wert in Anzeigeeinheiten
+var scanLauf = null;
+
+function zwangBeschreibung(z) {
+    var sym = z.ids.map(function (id) {
+        var a = atomNachId(id);
+        return a ? ELEMENTE[a.el].symbol : "?";
+    }).join("-");
+    return MESS_NAME[z.typ] + " " + sym;
+}
+
+function zwangListeZeichnen() {
+    var liste = document.getElementById("zwangListe");
+    var hinweis = document.getElementById("zwangHinweis");
+    if (!liste) return;
+    liste.innerHTML = "";
+    hinweis.style.display = zwaengeUI.length ? "none" : "block";
+    document.getElementById("zwangZahl").textContent =
+        zwaengeUI.length ? "(" + zwaengeUI.length + ")" : "";
+
+    zwaengeUI.forEach(function (z, n) {
+        var d = document.createElement("div");
+        d.className = "zwang";
+        d.innerHTML = '<span class="beschr">' + zwangBeschreibung(z) + '</span>';
+        var feld = document.createElement("input");
+        feld.type = "number";
+        feld.step = z.typ === "abstand" ? 0.01 : 1;
+        feld.value = z.wert.toFixed(z.typ === "abstand" ? 4 : 2);
+        feld.addEventListener("change", function () {
+            var w = parseFloat(feld.value);
+            if (!isNaN(w)) { z.wert = grenzeWinkel(z.typ, w); feld.value = z.wert; scanFelderFuellen(); }
+        });
+        var weg = document.createElement("button");
+        weg.textContent = "\u00d7";
+        weg.title = "Bedingung entfernen";
+        weg.addEventListener("click", function () {
+            zwaengeUI.splice(n, 1);
+            zwangListeZeichnen(); scanFelderFuellen();
+        });
+        d.appendChild(feld);
+        d.appendChild(document.createTextNode(z.typ === "abstand" ? "A" : "Grad"));
+        d.appendChild(weg);
+        liste.appendChild(d);
+    });
+    scanFelderFuellen();
+}
+
+// Eine lineare Bedingung kann einen Winkel bei 0 oder 180 Grad nicht halten:
+// dort ist die Biegerichtung unbestimmt und der Bedingungsgradient wird null.
+function grenzeWinkel(typ, w) {
+    if (typ !== "winkel") return w;
+    return Math.max(0.5, Math.min(179.5, w));
+}
+
+function scanFelderFuellen() {
+    var aus = document.getElementById("scanWelche");
+    var felder = document.getElementById("scanFelder");
+    var hinweis = document.getElementById("scanHinweis");
+    if (!aus) return;
+    var vorher = aus.value;
+    aus.innerHTML = "";
+    zwaengeUI.forEach(function (z, n) {
+        var o = document.createElement("option");
+        o.value = n;
+        o.textContent = zwangBeschreibung(z);
+        aus.appendChild(o);
+    });
+    if (vorher && vorher < zwaengeUI.length) aus.value = vorher;
+    felder.style.display = zwaengeUI.length ? "block" : "none";
+    hinweis.style.display = zwaengeUI.length ? "none" : "block";
+
+    var z = zwaengeUI[aus.value | 0];
+    if (z) {
+        var von = document.getElementById("scanVon"), bis = document.getElementById("scanBis");
+        if (!von.dataset.gesetzt) {
+            von.value = z.wert.toFixed(z.typ === "abstand" ? 3 : 1);
+            bis.value = (z.typ === "abstand" ? z.wert + 0.5 : z.wert + 120).toFixed(
+                        z.typ === "abstand" ? 3 : 1);
+        }
+    }
+}
+
+function zwaengeBauen() {
+    var raus = [];
+    zwaengeUI.forEach(function (z) {
+        // Ein Atom der Bedingung kann inzwischen geloescht worden sein.
+        if (!idsZuIndizes(z.ids)) return;
+        try { raus.push(zwangAnlegen(z.typ, z.ids, z.wert)); }
+        catch (e) { melde(e.message, true); }
+    });
+    return raus;
+}
+
+// --- Scan im Zeichentakt ----------------------------------------------------
+function scanStarten() {
+    if (!zwaengeUI.length) { melde("Erst eine Zwangsbedingung anlegen.", true); return; }
+    var nr  = document.getElementById("scanWelche").value | 0;
+    var von = parseFloat(document.getElementById("scanVon").value);
+    var bis = parseFloat(document.getElementById("scanBis").value);
+    var np  = parseInt(document.getElementById("scanPunkte").value, 10);
+    if (isNaN(von) || isNaN(bis) || !(np >= 2)) { melde("Scanbereich unvollstaendig.", true); return; }
+    if (laeuft) optimierungStoppen("Angehalten");
+    merken();
+    scanLauf = new Scan(zwaengeUI, nr, von, bis, np);
+    document.getElementById("btnScan").textContent = "Scan anhalten";
+    schubladeOeffnen("Scan");
+}
+
+function scanStoppen(grund) {
+    if (!scanLauf) return;
+    var sc = scanLauf;
+    scanLauf = null;
+    document.getElementById("btnScan").textContent = "Scan starten";
+    szeneAufbauen(); statusAktualisieren();
+    letzterScan = sc;
+    graphZeichnen(); tabelleZeichnen();
+    melde(grund + ": " + sc.punkte.length + " von " + sc.n + " Punkten" +
+          (sc.fehler ? " (" + sc.fehler + ")" : ""), !!sc.fehler);
+}
+
+function scanTakt() {
+    if (!scanLauf) return;
+    // Zeitbudget statt fester Schrittzahl: kleine Molekuele kommen dadurch
+    // schneller voran, grosse ruckeln nicht.
+    var t0 = performance.now();
+    while (performance.now() - t0 < 12) {
+        if (scanLauf.einSchritt()) {
+            scanLauf.lauf && scanLauf.lauf.zurueckschreiben();
+            positionenAktualisieren();
+            scanStoppen(scanLauf.fehler ? "Abgebrochen" : "Fertig");
+            return;
+        }
+    }
+    if (scanLauf.lauf) { scanLauf.lauf.zurueckschreiben(); positionenAktualisieren(); }
+    var info = document.getElementById("schubladeInfo");
+    if (info) info.textContent = "Punkt " + (scanLauf.i + 1) + " von " + scanLauf.n;
+    graphZeichnen();
+}
+
+// =====================================================================
+// DIAGRAMM
+// =====================================================================
+// Canvas 2D und nicht SVG: der PNG-Export ist damit ein toDataURL() ohne
+// Umweg ueber ein eingebettetes Bild. Eine Reihe, deshalb keine Legende -
+// die Ueberschrift nennt, was gezeigt wird.
+
+var GRAPH_LINIE = "#2c6fb5";     // geprueft: Kontrast und CVD-Abstand in Ordnung
+var GRAPH_WARN  = "#c0392b";     // nicht konvergierte Punkte, zusaetzlich in der Tabelle
+var GRAPH_GITTER = "#e8ecef";
+var GRAPH_TEXT  = "#6b7680";
+var GRAPH_RAND  = 46;
+
+var letzterScan = null, letzterVerlauf = null, graphDaten = null;
+
+function schubladeOeffnen(titel) {
+    var sch = document.getElementById("schublade");
+    document.getElementById("schubladeTitel").textContent = titel;
+    sch.open = true;
+    document.getElementById("btnTraj").style.display = (titel === "Scan") ? "" : "none";
+}
+
+// Sammelt, was gezeichnet werden soll: {punkte:[{x,y,ok}], xText, yText, titel}
+function graphDatenBauen() {
+    if (letzterScan && letzterScan.punkte.length) {
+        var z = letzterScan.zwaenge[letzterScan.nr];
+        var einheit = z.typ === "abstand" ? "A" : "Grad";
+        return {
+            punkte: letzterScan.punkte.map(function (p) {
+                return { x: p.soll, y: p.E, ok: p.konvergiert };
+            }),
+            xText: MESS_NAME[z.typ] + " / " + einheit,
+            yText: "E / (kcal/mol)",
+            marker: letzterScan.punkte.length <= 60
+        };
+    }
+    if (letzterVerlauf && letzterVerlauf.length) {
+        return {
+            punkte: letzterVerlauf.map(function (p) {
+                return { x: p.schritt, y: p.E, ok: true };
+            }),
+            xText: "Optimierungsschritt",
+            yText: "E / (kcal/mol)",
+            marker: letzterVerlauf.length <= 60
+        };
+    }
+    return null;
+}
+
+function graphZeichnen() {
+    var lein = document.getElementById("graph");
+    if (!lein) return;
+    var d = (scanLauf && scanLauf.punkte.length)
+        ? { punkte: scanLauf.punkte.map(function (p) { return { x: p.soll, y: p.E, ok: p.konvergiert }; }),
+            xText: MESS_NAME[scanLauf.zwaenge[scanLauf.nr].typ] +
+                   " / " + (scanLauf.zwaenge[scanLauf.nr].typ === "abstand" ? "A" : "Grad"),
+            yText: "E / (kcal/mol)", marker: scanLauf.n <= 60 }
+        : graphDatenBauen();
+    graphDaten = d;
+
+    var breite = lein.clientWidth || 600, hoehe = lein.clientHeight || 240;
+    var dpr = window.devicePixelRatio || 1;
+    lein.width = Math.round(breite * dpr);
+    lein.height = Math.round(hoehe * dpr);
+    var c = lein.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Weisser Grund MUSS ins Bitmap: ein CSS-Hintergrund landet nicht in
+    // toDataURL(), das exportierte PNG waere sonst durchsichtig.
+    c.fillStyle = "#ffffff";
+    c.fillRect(0, 0, breite, hoehe);
+    if (!d || d.punkte.length < 1) {
+        c.fillStyle = GRAPH_TEXT; c.font = "13px sans-serif"; c.textAlign = "center";
+        c.fillText("Noch nichts zu zeigen - erst optimieren oder scannen.", breite/2, hoehe/2);
+        return;
+    }
+
+    var xs = d.punkte.map(function (p) { return p.x; });
+    var ys = d.punkte.map(function (p) { return p.y; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    if (x1 - x0 < 1e-12) x1 = x0 + 1;
+    var spanne = y1 - y0;
+    if (spanne < 1e-9) { y0 -= 0.5; y1 += 0.5; spanne = 1; }
+    else { y0 -= 0.08*spanne; y1 += 0.08*spanne; }
+
+    var lx = GRAPH_RAND, rx = breite - 12, oy = 12, uy = hoehe - 30;
+    function px(x) { return lx + (x - x0) / (x1 - x0) * (rx - lx); }
+    function py(y) { return uy - (y - y0) / (y1 - y0) * (uy - oy); }
+
+    // Gitter zurueckhaltend, Beschriftung in Textfarbe - nie in der Reihenfarbe
+    c.strokeStyle = GRAPH_GITTER; c.lineWidth = 1;
+    c.fillStyle = GRAPH_TEXT; c.font = "11px sans-serif";
+    var i, t;
+    c.textAlign = "right"; c.textBaseline = "middle";
+    for (i = 0; i <= 4; i++) {
+        t = y0 + (y1 - y0) * i / 4;
+        var yy = Math.round(py(t)) + 0.5;
+        c.beginPath(); c.moveTo(lx, yy); c.lineTo(rx, yy); c.stroke();
+        c.fillText(t.toFixed(Math.abs(y1-y0) < 2 ? 2 : 1), lx - 6, py(t));
+    }
+    c.textAlign = "center"; c.textBaseline = "top";
+    for (i = 0; i <= 4; i++) {
+        t = x0 + (x1 - x0) * i / 4;
+        var xx = Math.round(px(t)) + 0.5;
+        c.beginPath(); c.moveTo(xx, oy); c.lineTo(xx, uy); c.stroke();
+        c.fillText(t.toFixed(Math.abs(x1-x0) < 5 ? 1 : 0), px(t), uy + 6);
+    }
+    c.fillText(d.xText, (lx + rx)/2, hoehe - 14);
+    c.save();
+    c.translate(11, (oy + uy)/2); c.rotate(-Math.PI/2);
+    c.textBaseline = "middle"; c.fillText(d.yText, 0, 0);
+    c.restore();
+
+    // Die Reihe: duenne Linie, 2 px
+    c.strokeStyle = GRAPH_LINIE; c.lineWidth = 2;
+    c.lineJoin = "round"; c.lineCap = "round";
+    c.beginPath();
+    d.punkte.forEach(function (p, n) {
+        if (n === 0) c.moveTo(px(p.x), py(p.y)); else c.lineTo(px(p.x), py(p.y));
+    });
+    c.stroke();
+
+    if (d.marker) {
+        d.punkte.forEach(function (p) {
+            c.beginPath();
+            c.arc(px(p.x), py(p.y), 4, 0, 2*Math.PI);
+            c.fillStyle = p.ok ? GRAPH_LINIE : "#ffffff";
+            c.fill();
+            if (!p.ok) {
+                // Nicht konvergiert: eigener Ring UND eine Spalte in der
+                // Tabelle - nie allein an der Farbe erkennbar.
+                c.strokeStyle = GRAPH_WARN; c.lineWidth = 2; c.stroke();
+            }
+        });
+    }
+
+    // Nur die Extrema beschriften, nicht jeden Punkt.
+    var iMin = ys.indexOf(Math.min.apply(null, ys));
+    var iMax = ys.indexOf(Math.max.apply(null, ys));
+    c.fillStyle = GRAPH_TEXT; c.font = "11px sans-serif"; c.textAlign = "center";
+    [[iMin, "bottom", -8], [iMax, "top", 8]].forEach(function (e) {
+        var p = d.punkte[e[0]];
+        if (!p) return;
+        c.textBaseline = e[1] === "bottom" ? "bottom" : "top";
+        c.fillText(p.y.toFixed(2), px(p.x), py(p.y) + e[2]);
+    });
+}
+
+function tabelleZeichnen() {
+    var ziel = document.getElementById("tabelle");
+    if (!ziel) return;
+    if (!letzterScan) { ziel.innerHTML = ""; return; }
+    var z = letzterScan.zwaenge[letzterScan.nr];
+    var einheit = z.typ === "abstand" ? "A" : "Grad";
+    var h = "<table><thead><tr><th>Soll / " + einheit + "</th><th>Ist / " + einheit +
+            "</th><th>E / (kcal/mol)</th><th>dE/dq</th><th>Schritte</th><th>konvergiert</th>" +
+            "</tr></thead><tbody>";
+    letzterScan.punkte.forEach(function (p) {
+        h += "<tr><td>" + p.soll.toFixed(3) + "</td><td>" + p.ist.toFixed(3) +
+             "</td><td>" + p.E.toFixed(4) + "</td><td>" +
+             (p.mult[0] === undefined ? "-" : p.mult[0].toFixed(3)) +
+             "</td><td>" + p.schritte + "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
+             ">" + (p.konvergiert ? "ja" : "nein") + "</td></tr>";
+    });
+    ziel.innerHTML = h + "</tbody></table>";
+}
+
+// =====================================================================
+// BEISPIELE
+// =====================================================================
+// Bewusst nur die Schweratome setzen: den Rest machen H-Autofill und
+// Optimierer. So sieht man beim Klick gleich, was das Programm kann.
+var BEISPIELE = {
+    wasser:  function () { neuesAtom(8, 0, 0, 0); },
+    methan:  function () { neuesAtom(6, 0, 0, 0); },
+    ethanol: function () {
+        var c1 = neuesAtom(6, 0, 0, 0);
+        var c2 = neuesAtom(6, 1.52, 0, 0);
+        var o  = neuesAtom(8, 2.05, 1.30, 0);
+        neueBindung(c1.id, c2.id, 1);
+        neueBindung(c2.id, o.id, 1);
+    },
+    benzol: function () {
+        var r = 1.39, ids = [];
+        for (var i = 0; i < 6; i++) {
+            var w = i * Math.PI / 3;
+            ids.push(neuesAtom(6, r * Math.cos(w), r * Math.sin(w), 0).id);
+        }
+        // Abwechselnd Einfach- und Doppelbindung. Das ist die Kekule-Struktur -
+        // chemisch eine Naeherung, aber genau die, die im Unterricht gezeichnet wird.
+        for (var k = 0; k < 6; k++)
+            neueBindung(ids[k], ids[(k + 1) % 6], k % 2 === 0 ? 2 : 1);
+    }
+};
+
+function beispielLaden(name) {
+    if (!BEISPIELE[name]) return;
+    merken();
+    molekuel = { atome: [], bindungen: [] };
+    naechsteId = 1;
+    auswahlLeeren();
+    BEISPIELE[name]();
+    wasserstoffAbsaettigen();
+    einpassen(); kameraSetzen();
+    szeneAufbauen(); statusAktualisieren();
+    optimierungStarten();
+}
+
+// =====================================================================
+// OBERFLAECHE VERDRAHTEN
+// =====================================================================
+function an(id, ereignis, fn) {
+    var e = document.getElementById(id);
+    if (e) e.addEventListener(ereignis, fn);
+}
+
+Array.prototype.forEach.call(document.querySelectorAll(".wkz[data-wkz]"), function (b) {
+    b.addEventListener("click", function () {
+        werkzeug = b.dataset.wkz;
+        Array.prototype.forEach.call(document.querySelectorAll(".wkz[data-wkz]"), function (o) {
+            o.classList.toggle("aktiv", o === b);
+        });
+        // Beim Wechsel auf ein Bauwerkzeug ist eine Mehrfachauswahl sinnlos.
+        if (werkzeug !== "messen" && werkzeug !== "schieben") auswahlLeeren();
+        if (werkzeug === "messen") document.getElementById("abschnittMessen").open = true;
+        auswahlZeigen();
+    });
+});
+
+an("btnOpt", "click", function () {
+    if (laeuft) optimierungStoppen("Angehalten"); else optimierungStarten();
+});
+an("btnHzu", "click", function () {
+    merken();
+    var n = wasserstoffAbsaettigen();
+    szeneAufbauen(); statusAktualisieren();
+    melde(n ? n + " Wasserstoff(e) gesetzt" : "Nichts abzusaettigen");
+});
+an("btnZentrieren", "click", function () { einpassen(); kameraSetzen(); });
+an("btnUndo", "click", undo);
+an("btnRedo", "click", redo);
+an("btnLeeren", "click", function () {
+    if (!molekuel.atome.length) return;
+    merken();
+    molekuel = { atome: [], bindungen: [] };
+    auswahlLeeren();
+    szeneAufbauen(); statusAktualisieren();
+});
+an("btnHilfe", "click", function () { document.getElementById("hilfe").classList.add("offen"); });
+an("btnHilfeZu", "click", function () { document.getElementById("hilfe").classList.remove("offen"); });
+
+an("btnLaden", "click", function () { document.getElementById("dateiwahl").click(); });
+an("dateiwahl", "change", function (ev) {
+    if (ev.target.files && ev.target.files[0]) dateiVerarbeiten(ev.target.files[0]);
+    ev.target.value = "";                 // damit dieselbe Datei erneut waehlbar bleibt
+});
+an("btnXyz", "click", function () {
+    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
+    herunterladen(basisName() + ".xyz",
+        xyzSchreiben("erzeugt vom Molekuelbaukasten"));
+});
+an("btnTm",  "click", function () {
+    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
+    herunterladen("coord", alsTurbomole());
+});
+an("btnMad", "click", function () {
+    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
+    herunterladen(basisName() + ".in", alsMadness());
+});
+an("btnPsi", "click", function () {
+    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
+    herunterladen(basisName() + ".psi4.in", alsPsi4());
+});
+
+// --- Messen, Zwaenge, Scan ---
+an("btnMessSetzen", "click", function () {
+    var w = parseFloat(document.getElementById("messWert").value);
+    if (isNaN(w)) { melde("Kein gueltiger Wert.", true); return; }
+    merken();
+    var r = setzeKoordinate(auswahl.atome, w);
+    if (!r.ok) { melde(r.text, true); return; }
+    szeneAufbauen(); statusAktualisieren();
+    melde(r.ganz ? "Gesetzt, Fragment mitbewegt."
+                 : "Gesetzt - Bindung liegt im Ring, nur das Endatom bewegt.", !r.ganz);
+});
+
+an("btnAlsZwang", "click", function () {
+    var k = koordinateAusIds(auswahl.atome);
+    if (!k) { melde("Erst 2, 3 oder 4 Atome waehlen.", true); return; }
+    zwaengeUI.push({ typ: k.typ, ids: k.ids, wert: grenzeWinkel(k.typ, k.anzeige) });
+    zwangListeZeichnen();
+    document.getElementById("abschnittZwang").open = true;
+    melde(MESS_NAME[k.typ] + " als Zwang uebernommen");
+});
+
+an("btnMessLeeren", "click", function () { auswahlLeeren(); auswahlZeigen(); });
+
+an("scanWelche", "change", function () {
+    document.getElementById("scanVon").dataset.gesetzt = "";
+    scanFelderFuellen();
+});
+["scanVon", "scanBis"].forEach(function (id) {
+    an(id, "input", function () { document.getElementById("scanVon").dataset.gesetzt = "1"; });
+});
+
+an("btnScan", "click", function () {
+    if (scanLauf) scanStoppen("Angehalten"); else scanStarten();
+});
+
+// --- Ausgaben aus der Schublade ---
+an("btnGraphPng", "click", function () {
+    var lein = document.getElementById("graph");
+    var name = (letzterScan ? "scan" : "energieverlauf") + ".png";
+    if (lein.toBlob) {
+        lein.toBlob(function (blob) {
+            if (!blob) { melde("PNG konnte nicht erzeugt werden.", true); return; }
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url; a.download = name;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            melde(name + " gespeichert");
+        }, "image/png");
+    } else {
+        melde("Dieser Browser kann die Leinwand nicht als PNG speichern.", true);
+    }
+});
+
+an("btnCsv", "click", function () {
+    if (letzterScan) { herunterladen("scan.csv", letzterScan.alsCsv()); return; }
+    if (letzterVerlauf && letzterVerlauf.length) {
+        var z = ["schritt;E_kcal_pro_mol;maxKraft"];
+        letzterVerlauf.forEach(function (p) {
+            z.push(p.schritt + ";" + p.E.toFixed(6) + ";" + p.maxKraft.toFixed(6));
+        });
+        herunterladen("energieverlauf.csv", z.join("\n") + "\n");
+        return;
+    }
+    melde("Noch nichts aufgezeichnet.", true);
+});
+
+an("btnTraj", "click", function () {
+    if (!letzterScan) { melde("Erst einen Scan fahren.", true); return; }
+    herunterladen("scan_trajektorie.xyz", letzterScan.alsTrajektorie());
+});
+
+window.addEventListener("resize", function () { graphZeichnen(); });
+// Die Schublade nimmt der 3D-Ansicht Hoehe weg. Ohne ansichtAnpassen() behielte
+// die Leinwand ihre alte Groesse und ihr altes Seitenverhaeltnis: das Bild waere
+// beschnitten, und - schlimmer - der Mausstrahl traefe nicht mehr das, was man
+// sieht. Ein toggle ist kein resize, das Ereignis kommt also nicht von selbst.
+an("schublade", "toggle", function () {
+    ansichtAnpassen();
+    kameraSetzen();
+    graphZeichnen();
+});
+
+Array.prototype.forEach.call(document.querySelectorAll("[data-bsp]"), function (b) {
+    b.addEventListener("click", function () { beispielLaden(b.dataset.bsp); });
+});
+
+// ---- Tastatur ----
+// Elementsymbole werden gepuffert getippt: erst "c", dann kurz darauf "l"
+// ergibt Chlor und nicht Kohlenstoff-dann-Lanthan.
+var tippPuffer = "", tippUhr = null;
+
+window.addEventListener("keydown", function (ev) {
+    var ziel = ev.target.tagName;
+    if (ziel === "INPUT" || ziel === "TEXTAREA") return;
+
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) redo(); else undo();
+        return;
+    }
+    if (ev.key === "Escape") { document.getElementById("hilfe").classList.remove("offen"); return; }
+    if (ev.key === " ") {
+        ev.preventDefault();
+        if (laeuft) optimierungStoppen("Angehalten"); else optimierungStarten();
+        return;
+    }
+    if (ev.key === "Delete" || ev.key === "Backspace") {
+        if (auswahl.atome.length) {
+            ev.preventDefault();
+            merken();
+            // Kopie, weil loescheAtomMitWasserstoffen die Atomliste umbaut.
+            auswahl.atome.slice().forEach(loescheAtomMitWasserstoffen);
+            auswahlLeeren();
+            szeneAufbauen(); statusAktualisieren();
+        }
+        return;
+    }
+    if (ev.key >= "1" && ev.key <= "5") {
+        var k = { "1": "wkzZeichnen", "2": "wkzAuswahl", "3": "wkzLoeschen",
+                  "4": "wkzMessen", "5": "wkzSchieben" }[ev.key];
+        if (k) { document.getElementById(k).click(); return; }
+    }
+    if (/^[a-zA-Z]$/.test(ev.key)) {
+        tippPuffer += ev.key;
+        // Erst die lange Deutung versuchen (Cl), sonst die kurze (C).
+        var lang = elementVonSymbol(tippPuffer);
+        if (lang) { elementWaehlen(lang.z); }
+        else {
+            var kurz = elementVonSymbol(ev.key);
+            tippPuffer = ev.key;
+            if (kurz) elementWaehlen(kurz.z);
+        }
+        if (tippUhr) clearTimeout(tippUhr);
+        tippUhr = setTimeout(function () { tippPuffer = ""; }, 900);
+    }
+});
+
+window.addEventListener("resize", function () { ansichtAnpassen(); });
+
+// =====================================================================
+// START
+// =====================================================================
+function bild() {
+    requestAnimationFrame(bild);
+    optimierungsTakt();
+    scanTakt();
+    renderer.render(szene, kamera);
+    // Die Etiketten haengen an projizierten Weltpunkten, muessen der Kamera
+    // also jedes Bild folgen. Nur wenn ueberhaupt welche da sind.
+    if (werkzeug === "messen" && auswahl.atome.length) etikettenZeichnen();
+}
+
+pseAufbauen();
+zwangListeZeichnen();
+elementWaehlen(6);
+ansichtAnpassen();
+kameraSetzen();
+szeneAufbauen();
+statusAktualisieren();
+graphZeichnen();
+bild();
+
+// Werkzeuge fuer die Browserkonsole - und dieselben Einstiege, mit denen die
+// Chemie ohne Browser geprueft wird: molbau.pruefeGradient(), molbau.optimiere()
+window.molbau = {
+    pruefeGradient: pruefeGradient,
+    molekuel: function () { return molekuel; },
+    xyz: function () { return xyzSchreiben(""); },
+    laden: function (text) {
+        var e = xyzLesen(text);
+        molekuelSetzen(e.atome, true);
+        einpassen(); kameraSetzen(); szeneAufbauen(); statusAktualisieren();
+    },
+    beispiel: beispielLaden,
+    // nur fuer die Pruefungen: Leinwand und Projektion eines Atoms auf den Schirm
+    _leinwand: function () { return renderer.domElement; },
+    _abstand: function () { return kamera.position.distanceTo(blick.ziel); },
+    // Blickrichtung fest einstellen. Pruefungen, die auf projizierte Positionen
+    // klicken, brauchen eine definierte Kamera - sonst haengt es von vorherigen
+    // Drehungen ab, ob zwei Atome in der Projektion uebereinanderliegen.
+    _blickSetzen: function (theta, phi) {
+        blick.theta = theta; blick.phi = phi;
+        kameraSetzen();
+    },
+    koord:     koordinateAusIds,
+    // Scan ohne Warten auf den Zeichentakt - fuer die Pruefungen.
+    scan: function (bedingungen, nr, start, ende, punkte, schwelle) {
+        var sc = new Scan(bedingungen, nr, start, ende, punkte, schwelle);
+        var wache = 0;
+        while (!sc.einSchritt() && ++wache < 5000000) { /* laeuft */ }
+        szeneAufbauen(); statusAktualisieren();
+        return sc;
+    },
+    // Zwangsoptimierung ohne Warten auf den Zeichentakt - fuer die Pruefungen
+    // und fuer die Konsole.
+    zwangOptimiere: function (bedingungen, maxSchritte, schwelle) {
+        var zs = (bedingungen || []).map(function (b) {
+            return zwangAnlegen(b.typ, b.ids, b.wert);
+        });
+        var l = new FireLauf(zs, schwelle);
+        while (!l.fehler && l.schritt < (maxSchritte || MAX_SCHRITTE)) {
+            if (l.einSchritt()) break;
+        }
+        l.zurueckschreiben();
+        positionenAktualisieren(); statusAktualisieren();
+        return { schritte: l.schritt, E: l.E, maxKraft: l.maxKraft,
+                 mult: l.mult, fehler: l.fehler, verlauf: l.verlauf,
+                 konvergiert: !l.fehler && l.maxKraft < l.schwelle };
+    },
+    // Reine Algebra-Probe des Projektors, ohne Chemie.
+    _projProbe: function (bedingungen) {
+        var zs = bedingungen.map(function (b) { return zwangAnlegen(b.typ, b.ids, b.wert); });
+        var x = [];
+        molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+        var C = zs.map(function (z) { return zwangGradient(z, x); });
+        var n = x.length, g1 = [], g2 = [], i;
+        for (i = 0; i < n; i++) {
+            g1.push(Math.sin(1.7*i + 0.3));
+            g2.push(Math.cos(2.3*i + 1.1));
+        }
+        var p1 = projiziere(g1, C).vek, p2 = projiziere(g2, C).vek;
+        var pp1 = projiziere(p1, C).vek;
+        var norm1 = Math.sqrt(g1.reduce(function (t, q) { return t + q*q; }, 0));
+        var rest = 0;
+        C.forEach(function (c) { rest = Math.max(rest, Math.abs(punktVoll(c.eintraege, p1))); });
+        var idem = 0;
+        for (i = 0; i < n; i++) idem = Math.max(idem, Math.abs(pp1[i] - p1[i]));
+        var sym1 = 0, sym2 = 0;
+        for (i = 0; i < n; i++) { sym1 += g1[i]*p2[i]; sym2 += g2[i]*p1[i]; }
+        return { rest: rest / norm1, idem: idem, sym: Math.abs(sym1 - sym2) };
+    },
+    setze:     function (ids, wert) {
+        var r = setzeKoordinate(ids, wert);
+        if (r.ok) { szeneAufbauen(); statusAktualisieren(); }
+        return r;
+    },
+    fragment:  fragment,
+    pruefeKoordGradient: pruefeKoordGradient,
+    innereKoordinate: innereKoordinate,
+    auswahl:   function () { return auswahl; },
+    zeigeAuswahl: function () { auswahlZeigen(); },
+    _schirm: function (i) {
+        var a = molekuel.atome[i];
+        kameraMatrizenFrisch();
+        var p = new THREE.Vector3(a.x, a.y, a.z).project(kamera);
+        var r = renderer.domElement.getBoundingClientRect();
+        return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
+    },
+    absaettigen: function () {
+        var n = wasserstoffAbsaettigen();
+        szeneAufbauen(); statusAktualisieren();
+        return n;
+    },
+    // Laeuft durch, ohne auf den Zeichentakt zu warten - fuer Pruefungen.
+    optimiere: function (maxSchritte) {
+        var l = new FireLauf(), fertig = false;
+        while (!fertig && l.schritt < (maxSchritte || MAX_SCHRITTE)) fertig = l.einSchritt();
+        l.zurueckschreiben();
+        positionenAktualisieren(); statusAktualisieren();
+        return { schritte: l.schritt, E: l.E, maxKraft: l.maxKraft,
+                 konvergiert: l.maxKraft < KRAFT_SCHWELLE };
+    },
+    // Messen ueber Atomindizes: Abstand (2), Winkel in Grad (3), Diederwinkel (4).
+    messen: function (i, j, k, l) {
+        var A = molekuel.atome;
+        if (k === undefined) return abstand(A[i], A[j]);
+        var u = vSub(v(A[i].x, A[i].y, A[i].z), v(A[j].x, A[j].y, A[j].z));
+        var w = vSub(v(A[k].x, A[k].y, A[k].z), v(A[j].x, A[j].y, A[j].z));
+        if (l === undefined)
+            return Math.acos(vPunkt(vNorm(u), vNorm(w))) * 180 / Math.PI;
+        var b1 = vSub(v(A[j].x,A[j].y,A[j].z), v(A[i].x,A[i].y,A[i].z));
+        var b2 = vSub(v(A[k].x,A[k].y,A[k].z), v(A[j].x,A[j].y,A[j].z));
+        var b3 = vSub(v(A[l].x,A[l].y,A[l].z), v(A[k].x,A[k].y,A[k].z));
+        var n1 = vKreuz(b1, b2), n2 = vKreuz(b2, b3);
+        return Math.atan2(vPunkt(vKreuz(n1, n2), vNorm(b2)), vPunkt(n1, n2)) * 180 / Math.PI;
+    }
+};
+
+})();
+</script>
+</body>
+</html>

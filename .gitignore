@@ -1,0 +1,13 @@
+# Konto und Host des Zielservers - gehoert nicht ins Repository.
+# Vorlage: deploy/deploy.local.env.example
+deploy/deploy.local.env
+
+# Beim Pruefen und Ausliefern entstehende Dateien
+_*.html
+
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store

@@ -1,0 +1,35 @@
+# Der Molekuelbaukasten ist reines HTML/JavaScript - kein CGI, kein PHP, kein
+# Prozess. Apache liefert hier nur Dateien aus.
+DirectoryIndex index.html
+Options -Indexes
+
+# three.min.js ist 600 kB. Ohne Kompression laedt die Seite im WLAN des
+# Hoersaals spuerbar langsamer; mit sind es noch etwa 150 kB.
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css application/javascript text/plain
+</IfModule>
+
+# vendor/three.min.js ist auf eine Version festgenagelt und aendert sich nie.
+# index.html dagegen schon - die darf der Browser nicht wegcachen, sonst sehen
+# Studierende nach einer Korrektur tagelang die alte Fassung.
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType application/javascript "access plus 30 days"
+    ExpiresByType text/html "access plus 0 seconds"
+</IfModule>
+
+# --- Zugangsschutz (normalerweise nicht noetig) -------------------------------
+# Anders als der Analysis-Trainer spricht diese Seite keinen Endpunkt an und
+# verarbeitet keine Daten: alles laeuft im Browser, es geht nichts an den
+# Server zurueck. Ein Passwort ist deshalb nicht erforderlich.
+#
+# Falls die Seite trotzdem nicht oeffentlich sein soll, die vier Zeilen
+# entkommentieren; deploy.sh setzt __HTPASSWD__ beim Hochladen ein.
+#   printf 'molekuel:%s\n' "$(openssl passwd -apr1 'PASSWORT')" \
+#       > ~/molekuelbaukasten/.htpasswd
+# Realm bewusst rein ASCII - Nicht-ASCII im WWW-Authenticate-Header ist
+# ungueltig, Browser fragen dann endlos neu.
+#AuthType Basic
+#AuthName "Molekuelbaukasten"
+#AuthUserFile __HTPASSWD__
+#Require valid-user
