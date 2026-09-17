@@ -792,6 +792,135 @@ block("Diagramm", function () {
     pruef("Graph ist nicht leer", farbig > 200, farbig + " gezeichnete Bildpunkte");
 });
 
+// ---- Punkte der Kurve anklicken ----
+block("Kurvenpunkte", function () {
+    var FEIN = 1e-4;
+    document.getElementById("schublade").open = true;
+
+    // --- Scan: Klick trifft den richtigen Punkt ---
+    M.laden("2\n\nC 0 0 0\nC 1.54 0 0\n"); M.absaettigen(); M.optimiere();
+    var id = M.molekuel().atome.map(function (a) { return a.id; });
+    var dieder = [id[2], id[0], id[1], id[5]];
+    var sc = M.scan([{ typ: "dieder", ids: dieder, wert: 0 }], 0, 0, 120, 13, FEIN);
+
+    var ziel = 4;                                  // 40 Grad
+    var pix = M._pixelFuerPunkt(ziel);
+    var getroffen = M._graphKlick(pix.x, pix.y);
+    pruef("Klick im Graphen trifft den Punkt darunter", getroffen === ziel,
+          "geklickt " + ziel + ", getroffen " + getroffen);
+    pruef("die Geometrie des Punktes steht im Bild",
+          Math.abs(M.koord(dieder).anzeige - sc.punkte[ziel].soll) < 1e-6,
+          M.koord(dieder).anzeige.toFixed(6) + " gegen " + sc.punkte[ziel].soll.toFixed(6));
+    pruef("die Energie passt zur Geometrie",
+          Math.abs(M.energie() - sc.punkte[ziel].E) < 1e-6,
+          "neu gerechnet " + M.energie().toFixed(6) + ", gespeichert " +
+          sc.punkte[ziel].E.toFixed(6));
+
+    // Quer ueber die Kurve: Energie und Geometrie duerfen nie auseinanderlaufen
+    var schlimm = 0;
+    [0, 3, 6, 9, 12].forEach(function (n) {
+        M.punktZeigen(n);
+        schlimm = Math.max(schlimm, Math.abs(M.energie() - sc.punkte[n].E));
+    });
+    pruef("Energie und Geometrie gehoeren ueberall zusammen", schlimm < 1e-6,
+          "groesste Abweichung " + schlimm.toExponential(2));
+
+    // --- Tabelle und Graph zeigen dasselbe ---
+    M.punktZeigen(7);
+    var markiert = document.querySelectorAll("#tabelle tr.gewaehlt");
+    pruef("die Tabellenzeile ist markiert",
+          markiert.length === 1 && parseInt(markiert[0].dataset.nr, 10) === 7,
+          markiert.length + " Zeile(n), Nr " +
+          (markiert[0] ? markiert[0].dataset.nr : "-"));
+
+    // Die markierte Zeile muss auch sichtbar sein - bei 25 Punkten in einem
+    // 190 px hohen Kasten steht sie sonst ausserhalb.
+    M.punktZeigen(12);                       // letzter Punkt dieses Scans
+    var kasten = document.getElementById("tabelle");
+    var letzteZeile = document.querySelector('#tabelle tr[data-nr="12"]');
+    var rK = kasten.getBoundingClientRect(), rZ = letzteZeile.getBoundingClientRect();
+    pruef("die markierte Zeile wird sichtbar gescrollt",
+          rZ.top >= rK.top - 1 && rZ.bottom <= rK.bottom + 1,
+          "Zeile " + rZ.top.toFixed(0) + ".." + rZ.bottom.toFixed(0) +
+          " im Kasten " + rK.top.toFixed(0) + ".." + rK.bottom.toFixed(0));
+    M.punktZeigen(7);
+
+    // Klick in der Tabelle wirkt zurueck
+    var zeile = document.querySelector('#tabelle tr[data-nr="2"]');
+    zeile.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    pruef("Klick in der Tabelle waehlt den Punkt", M.gewaehlterPunkt() === 2,
+          "gewaehlt: " + M.gewaehlterPunkt());
+
+    // --- Topologie ueberlebt das Zurueckholen ---
+    M.beispiel("benzol");
+    var vorB = M.molekuel().bindungen.map(function (b) { return b.ordnung; });
+    var scB = M.scan([{ typ: "abstand",
+        ids: [M.molekuel().atome[0].id, M.molekuel().atome[1].id], wert: 1.40 }],
+        0, 1.40, 1.50, 5, FEIN);
+    M.punktZeigen(3);
+    var nachB = M.molekuel().bindungen.map(function (b) { return b.ordnung; });
+    pruef("Bindungsordnungen ueberleben das Zurueckholen",
+          nachB.length === vorB.length &&
+          nachB.every(function (o, i) { return o === vorB[i]; }),
+          "vorher [" + vorB.join("") + "] nachher [" + nachB.join("") + "]");
+
+    // --- Undo blaettert nicht mit ---
+    M.laden("2\n\nC 0 0 0\nC 1.54 0 0\n"); M.absaettigen(); M.optimiere();
+    id = M.molekuel().atome.map(function (a) { return a.id; });
+    dieder = [id[2], id[0], id[1], id[5]];
+    M.scan([{ typ: "dieder", ids: dieder, wert: 0 }], 0, 0, 120, 13, FEIN);
+    var vorBlaettern = M.koord(dieder).anzeige;
+    [1,2,3,4,5,6,7,8,9,10].forEach(function (n) { M.punktZeigen(n); });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+    pruef("ein Strg+Z fuehrt hinter das ganze Blaettern zurueck",
+          Math.abs(M.koord(dieder).anzeige - vorBlaettern) < 1e-6,
+          "vorher " + vorBlaettern.toFixed(4) + ", nach Undo " +
+          M.koord(dieder).anzeige.toFixed(4));
+
+    // --- Optimierungsverlauf: letzter Punkt zeigt wirklich das Ende ---
+    M.beispiel("ethanol");
+    M.molekuel().atome.forEach(function (a, i) {
+        a.x += 0.25*Math.sin(i*1.7); a.y += 0.2*Math.cos(i*2.3); a.z += 0.15*Math.sin(i*3.1);
+    });
+    var ro = M.zwangOptimiere([], 20000, FEIN);
+    pruef("der Optimierungslauf hat eine Tabelle",
+          document.querySelectorAll("#tabelle tr[data-nr]").length === ro.verlauf.length,
+          document.querySelectorAll("#tabelle tr[data-nr]").length + " Zeilen bei " +
+          ro.verlauf.length + " Schritten");
+
+    M.punktZeigen(ro.verlauf.length - 1);
+    pruef("der letzte Punkt zeigt die konvergierte Geometrie",
+          Math.abs(M.energie() - ro.verlauf[ro.verlauf.length-1].E) < 1e-6,
+          "neu " + M.energie().toFixed(6) + ", Endenergie " +
+          ro.verlauf[ro.verlauf.length-1].E.toFixed(6));
+
+    // --- Ausduennung bei langen Laeufen ---
+    M.beispiel("benzol");
+    M.molekuel().atome.forEach(function (a, i) {
+        a.x += 0.4*Math.sin(i*2.1); a.y += 0.35*Math.cos(i*1.3); a.z += 0.3*Math.sin(i*2.7);
+    });
+    var rl = M.zwangOptimiere([], 20000, 1e-9);        // erzwingt viele Schritte
+    var bilder = M._bilder();
+    pruef("lange Laeufe werden ausgeduennt",
+          rl.verlauf.length > 512 ? bilder.length <= 513 : bilder.length === rl.verlauf.length,
+          rl.verlauf.length + " Schritte, " + bilder.length + " Bilder gehalten");
+    pruef("erstes und letztes Bild sind dabei",
+          bilder[0].schritt === 0 &&
+          bilder[bilder.length-1].schritt === rl.verlauf[rl.verlauf.length-1].schritt,
+          "Schritt " + bilder[0].schritt + " bis " + bilder[bilder.length-1].schritt);
+
+    // --- Pfeiltasten ---
+    M.punktZeigen(5);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    var nachRechts = M.gewaehlterPunkt();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    pruef("Pfeiltasten blaettern durch die Punkte",
+          nachRechts === 6 && M.gewaehlterPunkt() === 5,
+          "5 -> " + nachRechts + " -> " + M.gewaehlterPunkt());
+
+    document.getElementById("schublade").open = false;
+});
+
 // ---- Rechenzeit ----
 // Nicht die Grafik, sondern das Kraftfeld: es laeuft zwoelfmal je Bild, also
 // muessen zwoelf Schritte deutlich unter 16.7 ms bleiben, damit die Optimierung

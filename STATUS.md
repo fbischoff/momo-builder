@@ -31,6 +31,10 @@ Und als Modellierwerkzeug:
 - **Scan**: eine Groesse wird abgefahren, alle uebrigen Freiheitsgrade dabei
   optimiert; Ergebnis als Kurve, Tabelle, CSV und Mehrbild-XYZ
 - **Energieverlauf** jeder Optimierung als Kurve, exportierbar als PNG und CSV
+- **Kurvenpunkte sind anklickbar**: ein Klick holt die Geometrie dieses Punktes
+  zurueck und hebt die Tabellenzeile hervor - Pfeiltasten blaettern, ein
+  Abspielknopf faehrt die Trajektorie ab. Damit laesst sich der Scheitel einer
+  Barriere ansehen und genau diese Struktur exportieren.
 
 ## Aufbau
 
@@ -76,7 +80,7 @@ Einzelheiten in `deploy/www2/README.md`.
 python3 test/testlauf.py
 ```
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 102 Faelle:
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 116 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
 (Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo) und die
@@ -100,6 +104,8 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | `molbau.zwangOptimiere(bed[, max[, schwelle]])` | Optimierung mit Zwangsbedingungen |
 | `molbau.scan(bed, nr, von, bis, n)` | Scan ohne Warten auf den Zeichentakt |
 | `molbau.pruefeKoordGradient(typ, idx)` | dq/dx gegen finite Differenzen |
+| `molbau.punktZeigen(n)` | Geometrie des n-ten Kurvenpunkts zurueckholen |
+| `molbau.energie()` | Kraftfeldenergie der aktuellen Geometrie |
 | `molbau.xyz()` | aktuelle Geometrie als XYZ |
 
 ## Was am Code haengt - keine Geschmacksfragen
@@ -127,6 +133,11 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | **Die Schublade loest `ansichtAnpassen()` aus** | Ein `toggle` ist kein `resize`. Ohne den Aufruf behaelt die Leinwand Groesse und Seitenverhaeltnis: das Bild ist beschnitten, und der Mausstrahl trifft nicht mehr das, was man sieht. |
 | **Kameramatrizen vor jedem `project()` auffrischen** | `matrixWorldInverse` wird erst beim Zeichnen erneuert. Wer direkt nach `kameraSetzen()` projiziert - etwa fuer ein Etikett - bekaeme die Bildschirmlage der vorigen Kamerastellung. |
 | **`innereKoordinate` prueft die Atomzahl** | Passt sie nicht zum Typ, griffe der Code auf `idx[3] = undefined` zu und rechnete `3*undefined = NaN`. Das verseucht Gradient, Optimierer und Koordinaten - lautlos. |
+| **Geometriebilder gedeckelt, mit eigenem Platz fuers letzte** | Je Optimierungsschritt ein Bild waeren im schlimmsten Fall 19 MB. Gehalten werden hoechstens 512; laeuft der Vorrat ueber, faellt jedes zweite weg und die Schrittweite verdoppelt sich. Der Konvergenzschritt ist aber so gut wie nie ein Vielfaches der Schrittweite - ohne den festen Platz fuers letzte Bild zeigte der Endpunkt der Kurve die vorletzte Geometrie bei der letzten Energie, und nichts faellt dabei auf. |
+| **Zurueckgeholt werden Koordinaten, nicht XYZ** | Ein XYZ-Bild neu einzulesen wuerde die Bindungen raten und die Ordnungen verlieren - beim Benzol faellt die Kekule-Struktur auf lauter Einfachbindungen zusammen. Die Topologie aendert sich waehrend Optimierung und Scan nie, also genuegt es, die Koordinaten in die vorhandenen Atome zu schreiben. |
+| **Ein Undo-Schritt fuers ganze Blaettern** | Wer die Kurve abfaehrt, klickt zwanzig Punkte an. Ein Schnappschuss je Klick raeumte den 60 Eintraege tiefen Stapel leer. Eine Sperre legt genau einen an und wird von jeder echten Bearbeitung wieder geloest - auch vom Laden eines Molekuels, sonst fuehrte Strg+Z auf das *vorige* Molekuel zurueck. |
+| **Erst anhalten, dann die Quelle bestimmen** | Ein Klick auf die Kurve haelt eine laufende Rechnung an, und deren Ende veroeffentlicht ihren Verlauf. Wer die Datenquelle vorher liest, greift danach auf den falschen Lauf zu. |
+| **Die Tabelle scrollt selbst, nicht per scrollIntoView** | Das scrollt den naechsten scrollbaren Vorfahren - hier die ganze Schublade, deren Kopfzeile und Graph dabei aus dem Bild wandern. |
 | **Gruppe und Periode in den Elementdaten** | Aus der Ordnungszahl allein ist die Position im Periodensystem nicht ausrechenbar, ohne Lanthanoide und Actinoide von Hand zu behandeln. |
 
 ## Genauigkeit des Kraftfelds

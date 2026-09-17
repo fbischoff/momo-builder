@@ -176,7 +176,11 @@ details.block > summary:hover { color: #2c6fb5; }
 #schublade[open] > summary::before { transform: rotate(90deg); }
 #schubladeInfo { color: #7a8894; font-weight: 400; }
 #schubladeInhalt { padding: 0 12px 12px 12px; }
-#graph { width: 100%; height: 240px; display: block; }
+#graph { width: 100%; height: 240px; display: block; cursor: pointer; }
+#graphHinweis { margin: 0 0 2px 0; }
+#tabelle tr[data-nr] { cursor: pointer; }
+#tabelle tr[data-nr]:hover td { background: #f2f6fa; }
+#tabelle tr.gewaehlt td { background: #dce9f6; font-weight: 600; }
 #graphKnoepfe { margin: 8px 0; max-width: 560px; }
 #tabelle { max-height: 190px; overflow-y: auto; }
 #tabelle table { border-collapse: collapse; font-size: 12.5px; }
@@ -411,8 +415,13 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
             <span id="schubladeInfo"></span>
         </summary>
         <div id="schubladeInhalt">
+            <p class="hinweis" id="graphHinweis">
+                Auf einen Punkt klicken zeigt die Struktur dazu.
+                Mit <kbd>&larr;</kbd> und <kbd>&rarr;</kbd> durch die Punkte blaettern.
+            </p>
             <canvas id="graph"></canvas>
             <div id="graphKnoepfe" class="knopfreihe">
+                <button id="btnAbspielen" title="Punkte nacheinander zeigen">Abspielen</button>
                 <button id="btnGraphPng">Graph als PNG</button>
                 <button id="btnCsv">Tabelle als CSV</button>
                 <button id="btnTraj" style="display:none">Trajektorie als XYZ</button>
@@ -742,12 +751,18 @@ function schnappschuss() {
 }
 
 function merken() {
+    // Jede echte Bearbeitung beendet das Blaettern durch eine Kurve: der
+    // naechste Klick auf einen Punkt legt dann wieder einen eigenen
+    // Undo-Schritt an.
+    blaetternAktiv = false;
     undoStapel.push(schnappschuss());
     if (undoStapel.length > UNDO_TIEFE) undoStapel.shift();
     redoStapel.length = 0;
 }
 
 function zustandSetzen(text) {
+    blaetternAktiv = false;
+    gewaehlterPunkt = -1;
     molekuel = JSON.parse(text);
     // naechsteId muss ueber allen geladenen IDs liegen, sonst kollidieren neue Atome.
     var max = 0;
@@ -830,6 +845,11 @@ function f(wert, breite, stellen) {
 }
 
 function molekuelSetzen(atome, bindungenBerechnen) {
+    // Ein neues Molekuel beendet das Blaettern durch eine Kurve. Ohne das
+    // bliebe die Sperre stehen, der naechste Punktklick legte keinen
+    // Undo-Schritt an - und Strg+Z fuehrte zurueck auf das *vorige* Molekuel.
+    blaetternAktiv = false;
+    gewaehlterPunkt = -1;
     molekuel = { atome: [], bindungen: [] };
     naechsteId = 1;
     atome.forEach(function (a) { neuesAtom(a.el, a.x, a.y, a.z); });
@@ -1938,6 +1958,11 @@ var MAX_VERSCHIEBUNG = 0.15;     // A pro Schritt; faengt explodierende Kraefte 
 var KRAFT_SCHWELLE   = 0.05;     // kcal/(mol*A), Abbruchkriterium
 var MAX_SCHRITTE     = 4000;
 
+// Hoechstens so viele Geometriebilder je Lauf. 512 x 200 Atome x 3 x 4 Byte
+// sind 1.2 MB - und unter 512 Schritten wird gar nicht ausgeduennt, ein
+// typischer Lauf liegt also in voller Aufloesung vor.
+var BILDER_MAX = 512;
+
 function FireLauf(zwaenge, schwelle, ohneStoerung) {
     this.zwaenge = zwaenge || [];
     // Abbruchschwelle fuer |F|max. Einstellbar, weil Pruefungen schaerfer
@@ -1946,6 +1971,9 @@ function FireLauf(zwaenge, schwelle, ohneStoerung) {
     // eine Symmetrie wirklich exakt erhalten blieb.
     this.schwelle = schwelle || KRAFT_SCHWELLE;
     this.verlauf = [];          // {schritt, E, maxKraft} je Schritt, fuer den Graphen
+    this.bilder = [];           // {schritt, E, pos} - Geometrien zum Anklicken
+    this.schrittweite = 1;      // jedes wievielte Bild aufgehoben wird
+    this.letztesBild = null;
     this.mult = [];             // Lagrange-Multiplikatoren = dE/dq0
     this.fehler = null;
     this.terme = kraftfeldAufbauen();
@@ -2033,6 +2061,7 @@ FireLauf.prototype.einSchritt = function () {
     }
     this.maxKraft = maxF;
     this.verlauf.push({ schritt: this.schritt, E: this.E, maxKraft: maxF });
+    this.bildSichern();
     if (maxF < this.schwelle) return true;                  // konvergiert
 
     if (P > 0) {
@@ -2103,6 +2132,35 @@ FireLauf.prototype.einSchritt = function () {
     return this.schritt >= MAX_SCHRITTE;
 };
 
+// Sichert die aktuelle Geometrie. Laeuft der Vorrat ueber, wird jedes zweite
+// Bild verworfen und die Schrittweite verdoppelt. Weil Eintrag 0 der Schritt 0
+// ist, bleiben die behaltenen Schritte danach exakt Vielfache der neuen
+// Schrittweite.
+FireLauf.prototype.bildSichern = function () {
+    var bild = { schritt: this.schritt, E: this.E, pos: Float32Array.from(this.x) };
+    this.letztesBild = bild;
+    if (this.schritt % this.schrittweite !== 0) return;
+    this.bilder.push(bild);
+    if (this.bilder.length > BILDER_MAX) {
+        var i, j;
+        for (i = 0, j = 0; j < this.bilder.length; i++, j += 2) this.bilder[i] = this.bilder[j];
+        this.bilder.length = i;
+        this.schrittweite *= 2;
+    }
+};
+
+// Am Ende des Laufs: der Schritt, bei dem konvergiert wurde, ist so gut wie nie
+// ein Vielfaches der Schrittweite. Ohne diesen Nachtrag zeigte das rechte Ende
+// der Kurve die vorletzte gesicherte Geometrie bei der letzten Energie - ein
+// lautloser Fehlgriff, der aussieht wie ein Optimierer, der das Falsche liefert.
+FireLauf.prototype.abschliessen = function () {
+    if (!this.letztesBild) return;
+    var letzte = this.bilder[this.bilder.length - 1];
+    if (!letzte || letzte.schritt !== this.letztesBild.schritt) {
+        this.bilder.push(this.letztesBild);
+    }
+};
+
 FireLauf.prototype.zurueckschreiben = function () {
     var x = this.x;
     molekuel.atome.forEach(function (a, i) {
@@ -2170,6 +2228,7 @@ function Scan(bedingungen, nr, start, ende, punkte, schwelle) {
     this.lauf    = null;
     this.punkte  = [];
     this.bilder  = [];              // Trajektorie, je Punkt ein XYZ-Bild
+    this.posBilder = [];            // je Punkt die Koordinaten, zum Anklicken
     this.fehler  = null;
 }
 
@@ -2200,6 +2259,7 @@ Scan.prototype.einSchritt = function () {
     var fertig = this.lauf.einSchritt();
     if (this.lauf.fehler) { this.fehler = this.lauf.fehler; this.zustand = "FEHLER"; return true; }
     if (fertig || this.lauf.schritt >= this.maxProPunkt) {
+        this.lauf.abschliessen();
         this.lauf.zurueckschreiben();
         this.punktSichern(fertig && this.lauf.maxKraft < this.schwelle);
         this.i++;
@@ -2222,6 +2282,11 @@ Scan.prototype.punktSichern = function (konvergiert) {
     });
     this.bilder.push(xyzSchreiben(
         "Scan " + soll.toFixed(4) + "   E = " + this.lauf.E.toFixed(6) + " kcal/mol"));
+    // Zusaetzlich die reinen Koordinaten: beim Anklicken eines Punktes werden
+    // die zurueckgeschrieben, statt das XYZ-Bild neu einzulesen - sonst gingen
+    // die Bindungsordnungen verloren (Benzol faellt auf Einfachbindungen).
+    this.posBilder.push({ schritt: this.i, E: this.lauf.E,
+                          pos: Float32Array.from(this.lauf.x) });
 };
 
 Scan.prototype.alsCsv = function () {
@@ -3253,6 +3318,8 @@ function optimierungStarten() {
     if (lauf.fehler) { melde(lauf.fehler, true); lauf = null; return; }
     laeuft = true;
     letzterScan = null;
+    abspielenStoppen();
+    gewaehlterPunkt = -1;
     document.getElementById("btnOpt").textContent = "Anhalten";
     schubladeOeffnen("Energieverlauf");
 }
@@ -3262,8 +3329,10 @@ function optimierungStoppen(grund) {
     laeuft = false;
     document.getElementById("btnOpt").textContent = "Optimieren";
     if (lauf) {
+        lauf.abschliessen();
         energieAnzeigen(lauf.E);
         letzterVerlauf = lauf.verlauf;
+        letzteBilder = lauf.bilder;
         var zusatz = lauf.zwaenge.length ? " (" + lauf.zwaenge.length + " Zwang)" : "";
         melde((lauf.fehler ? lauf.fehler : grund) + " nach " + lauf.schritt +
               " Schritten, |F|max = " + lauf.maxKraft.toFixed(3) + zusatz,
@@ -3398,6 +3467,8 @@ function scanStarten() {
     if (isNaN(von) || isNaN(bis) || !(np >= 2)) { melde("Scanbereich unvollstaendig.", true); return; }
     if (laeuft) optimierungStoppen("Angehalten");
     merken();
+    abspielenStoppen();
+    gewaehlterPunkt = -1;
     scanLauf = new Scan(zwaengeUI, nr, von, bis, np);
     document.getElementById("btnScan").textContent = "Scan anhalten";
     schubladeOeffnen("Scan");
@@ -3410,6 +3481,7 @@ function scanStoppen(grund) {
     document.getElementById("btnScan").textContent = "Scan starten";
     szeneAufbauen(); statusAktualisieren();
     letzterScan = sc;
+    letzterVerlauf = null; letzteBilder = null;
     graphZeichnen(); tabelleZeichnen();
     melde(grund + ": " + sc.punkte.length + " von " + sc.n + " Punkten" +
           (sc.fehler ? " (" + sc.fehler + ")" : ""), !!sc.fehler);
@@ -3447,7 +3519,12 @@ var GRAPH_GITTER = "#e8ecef";
 var GRAPH_TEXT  = "#6b7680";
 var GRAPH_RAND  = 46;
 
-var letzterScan = null, letzterVerlauf = null, graphDaten = null;
+var letzterScan = null, letzterVerlauf = null, letzteBilder = null, graphDaten = null;
+var gewaehlterPunkt = -1;      // welcher Kurvenpunkt gerade gezeigt wird
+var blaetternAktiv = false;    // Sperre fuer den Undo-Schritt beim Blaettern
+var abspielUhr = null;
+var graphAbbildung = null;     // Daten <-> Pixel, vom Zeichnen gemerkt
+var fadenkreuz = -1;           // Punkt unter dem Zeiger, -1 = keiner
 
 function schubladeOeffnen(titel) {
     var sch = document.getElementById("schublade");
@@ -3481,6 +3558,136 @@ function graphDatenBauen() {
         };
     }
     return null;
+}
+
+// =====================================================================
+// PUNKTE DER KURVE ANKLICKEN
+// =====================================================================
+// Eine gemeinsame Sicht auf beide Faelle: Scan (je Punkt eine Geometrie) und
+// Optimierungsverlauf (Geometrien ausgeduennt, ueber die Schrittzahl zugeordnet).
+function punkteQuelle() {
+    if (letzterScan && letzterScan.punkte.length) {
+        return {
+            anzahl: letzterScan.punkte.length,
+            E:    function (n) { return letzterScan.punkte[n].E; },
+            bild: function (n) { return letzterScan.posBilder[n]; },
+            text: function (n) {
+                var p = letzterScan.punkte[n];
+                var z = letzterScan.zwaenge[letzterScan.nr];
+                return p.soll.toFixed(2) + (z.typ === "abstand" ? " A" : " Grad") +
+                       ", E = " + p.E.toFixed(3) + " kcal/mol";
+            }
+        };
+    }
+    if (letzterVerlauf && letzterVerlauf.length) {
+        return {
+            anzahl: letzterVerlauf.length,
+            E:    function (n) { return letzterVerlauf[n].E; },
+            bild: function (n) { return bildFuerSchritt(letzterVerlauf[n].schritt); },
+            text: function (n) {
+                return "Schritt " + letzterVerlauf[n].schritt +
+                       ", E = " + letzterVerlauf[n].E.toFixed(3) + " kcal/mol";
+            }
+        };
+    }
+    return null;
+}
+
+// Das naechstliegende gesicherte Bild suchen. Bewusst nicht
+// index = schritt/schrittweite gerechnet: die Schrittweite hat eine
+// Vorgeschichte, sie ist keine feste Groesse.
+function bildFuerSchritt(schritt) {
+    if (!letzteBilder || !letzteBilder.length) return null;
+    var best = letzteBilder[0], bestD = Math.abs(best.schritt - schritt);
+    for (var i = 1; i < letzteBilder.length; i++) {
+        var d = Math.abs(letzteBilder[i].schritt - schritt);
+        if (d < bestD) { bestD = d; best = letzteBilder[i]; }
+    }
+    return best;
+}
+
+function punktZeigen(n) {
+    // Erst anhalten, dann die Quelle bestimmen - in dieser Reihenfolge.
+    // Einem laufenden Optimierer die Koordinaten unter den Fuessen wegzuziehen
+    // ergibt Unsinn (er fuehrt sein eigenes x samt Geschwindigkeiten), und das
+    // Anhalten veroeffentlicht seinen Verlauf: die Quelle sieht danach anders
+    // aus als davor.
+    if (laeuft) optimierungStoppen("Angehalten");
+    if (scanLauf) scanStoppen("Angehalten");
+
+    var q = punkteQuelle();
+    if (!q || n < 0 || n >= q.anzahl) return false;
+
+    var bild = q.bild(n);
+    if (!bild) { melde("Zu diesem Punkt ist keine Geometrie gespeichert.", true); return false; }
+    if (bild.pos.length !== molekuel.atome.length * 3) {
+        melde("Das Molekuel passt nicht mehr zu diesem Lauf.", true);
+        return false;
+    }
+
+    // Genau ein Undo-Schritt fuers ganze Blaettern, nicht einer je Klick.
+    if (!blaetternAktiv) { merken(); blaetternAktiv = true; }
+
+    // Nur Koordinaten zurueckschreiben, kein szeneAufbauen(): die Topologie
+    // aendert sich nicht, und ein Neuaufbau wuerfe Auswahl und Etiketten um.
+    molekuel.atome.forEach(function (a, i) {
+        a.x = bild.pos[3*i]; a.y = bild.pos[3*i+1]; a.z = bild.pos[3*i+2];
+    });
+
+    gewaehlterPunkt = n;
+    positionenAktualisieren();
+    messwertAktualisieren();
+    energieAnzeigen(bild.E);
+    graphZeichnen();
+    tabelleMarkieren();
+    var info = document.getElementById("schubladeInfo");
+    if (info) info.textContent = q.text(n);
+    return true;
+}
+
+function punktWeiter(richtung) {
+    var q = punkteQuelle();
+    if (!q) return;
+    var n = gewaehlterPunkt < 0 ? (richtung > 0 ? 0 : q.anzahl - 1)
+                                : gewaehlterPunkt + richtung;
+    if (n < 0) n = q.anzahl - 1;
+    if (n >= q.anzahl) n = 0;
+    punktZeigen(n);
+}
+
+function abspielenStoppen() {
+    if (abspielUhr) { clearInterval(abspielUhr); abspielUhr = null; }
+    var k = document.getElementById("btnAbspielen");
+    if (k) k.textContent = "Abspielen";
+}
+
+function abspielenUmschalten() {
+    if (abspielUhr) { abspielenStoppen(); return; }
+    var q = punkteQuelle();
+    if (!q) { melde("Noch nichts aufgezeichnet.", true); return; }
+    document.getElementById("btnAbspielen").textContent = "Anhalten";
+    if (gewaehlterPunkt < 0) punktZeigen(0);
+    abspielUhr = setInterval(function () {
+        var qq = punkteQuelle();
+        if (!qq) { abspielenStoppen(); return; }
+        var n = gewaehlterPunkt + 1;
+        punktZeigen(n >= qq.anzahl ? 0 : n);
+    }, 200);
+}
+
+// Bildschirmpunkt -> naechstliegender Kurvenpunkt. Der Abstand wird in Pixeln
+// und in beiden Richtungen gemessen: bei einer steilen Kurve greift man sonst
+// daneben, weil zwei Punkte fast dieselbe x-Lage haben.
+function punktBeiPixel(mx, my) {
+    var q = punkteQuelle(), g = graphAbbildung;
+    if (!q || !g || !graphDaten) return -1;
+    var best = -1, bestD = Infinity;
+    graphDaten.punkte.forEach(function (p, n) {
+        var dx = g.px(p.x) - mx, dy = g.py(p.y) - my;
+        var d = dx*dx + dy*dy;
+        if (d < bestD) { bestD = d; best = n; }
+    });
+    return bestD < 40*40 ? best : -1;
 }
 
 function graphZeichnen() {
@@ -3523,6 +3730,8 @@ function graphZeichnen() {
     var lx = GRAPH_RAND, rx = breite - 12, oy = 12, uy = hoehe - 30;
     function px(x) { return lx + (x - x0) / (x1 - x0) * (rx - lx); }
     function py(y) { return uy - (y - y0) / (y1 - y0) * (uy - oy); }
+    // Die Abbildung merken, damit ein Klick sie umkehren kann.
+    graphAbbildung = { px: px, py: py, lx: lx, rx: rx, oy: oy, uy: uy };
 
     // Gitter zurueckhaltend, Beschriftung in Textfarbe - nie in der Reihenfarbe
     c.strokeStyle = GRAPH_GITTER; c.lineWidth = 1;
@@ -3571,6 +3780,32 @@ function graphZeichnen() {
         });
     }
 
+    // Fadenkreuz beim Ueberfahren: senkrechte Hilfslinie am naechsten Punkt.
+    if (fadenkreuz >= 0 && fadenkreuz < d.punkte.length) {
+        var pf = d.punkte[fadenkreuz];
+        c.strokeStyle = "#b9c2c9"; c.lineWidth = 1;
+        c.setLineDash([3, 3]);
+        c.beginPath(); c.moveTo(Math.round(px(pf.x))+0.5, oy);
+        c.lineTo(Math.round(px(pf.x))+0.5, uy); c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = GRAPH_TEXT; c.font = "11px sans-serif";
+        c.textAlign = px(pf.x) > (lx+rx)/2 ? "right" : "left";
+        c.textBaseline = "top";
+        c.fillText(pf.x.toFixed(2) + "  |  " + pf.y.toFixed(3),
+                   px(pf.x) + (px(pf.x) > (lx+rx)/2 ? -6 : 6), oy + 2);
+    }
+
+    // Der gezeigte Punkt: groesserer Ring. Dazu kommt die markierte
+    // Tabellenzeile und der Text in der Kopfzeile - dreifach, damit er nicht
+    // allein an der Farbe haengt.
+    if (gewaehlterPunkt >= 0 && gewaehlterPunkt < d.punkte.length) {
+        var pg = d.punkte[gewaehlterPunkt];
+        c.beginPath(); c.arc(px(pg.x), py(pg.y), 7, 0, 2*Math.PI);
+        c.strokeStyle = GRAPH_LINIE; c.lineWidth = 2.5; c.stroke();
+        c.beginPath(); c.arc(px(pg.x), py(pg.y), 3, 0, 2*Math.PI);
+        c.fillStyle = GRAPH_LINIE; c.fill();
+    }
+
     // Nur die Extrema beschriften, nicht jeden Punkt.
     var iMin = ys.indexOf(Math.min.apply(null, ys));
     var iMax = ys.indexOf(Math.max.apply(null, ys));
@@ -3586,20 +3821,58 @@ function graphZeichnen() {
 function tabelleZeichnen() {
     var ziel = document.getElementById("tabelle");
     if (!ziel) return;
-    if (!letzterScan) { ziel.innerHTML = ""; return; }
-    var z = letzterScan.zwaenge[letzterScan.nr];
-    var einheit = z.typ === "abstand" ? "A" : "Grad";
-    var h = "<table><thead><tr><th>Soll / " + einheit + "</th><th>Ist / " + einheit +
+    var h = "";
+
+    if (letzterScan && letzterScan.punkte.length) {
+        var z = letzterScan.zwaenge[letzterScan.nr];
+        var einheit = z.typ === "abstand" ? "A" : "Grad";
+        h = "<table><thead><tr><th>Soll / " + einheit + "</th><th>Ist / " + einheit +
             "</th><th>E / (kcal/mol)</th><th>dE/dq</th><th>Schritte</th><th>konvergiert</th>" +
             "</tr></thead><tbody>";
-    letzterScan.punkte.forEach(function (p) {
-        h += "<tr><td>" + p.soll.toFixed(3) + "</td><td>" + p.ist.toFixed(3) +
-             "</td><td>" + p.E.toFixed(4) + "</td><td>" +
-             (p.mult[0] === undefined ? "-" : p.mult[0].toFixed(3)) +
-             "</td><td>" + p.schritte + "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
-             ">" + (p.konvergiert ? "ja" : "nein") + "</td></tr>";
+        letzterScan.punkte.forEach(function (p, n) {
+            h += '<tr data-nr="' + n + '"><td>' + p.soll.toFixed(3) + "</td><td>" +
+                 p.ist.toFixed(3) + "</td><td>" + p.E.toFixed(4) + "</td><td>" +
+                 (p.mult[0] === undefined ? "-" : p.mult[0].toFixed(3)) +
+                 "</td><td>" + p.schritte + "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
+                 ">" + (p.konvergiert ? "ja" : "nein") + "</td></tr>";
+        });
+        h += "</tbody></table>";
+    } else if (letzterVerlauf && letzterVerlauf.length) {
+        // Auch Optimierungslaeufe bekommen eine Tabelle, damit sich beide
+        // Graphen gleich verhalten.
+        h = "<table><thead><tr><th>Schritt</th><th>E / (kcal/mol)</th>" +
+            "<th>|F|max</th></tr></thead><tbody>";
+        letzterVerlauf.forEach(function (p, n) {
+            h += '<tr data-nr="' + n + '"><td>' + p.schritt + "</td><td>" +
+                 p.E.toFixed(4) + "</td><td>" + p.maxKraft.toFixed(4) + "</td></tr>";
+        });
+        h += "</tbody></table>";
+    }
+
+    ziel.innerHTML = h;
+    tabelleMarkieren();
+}
+
+// Die gewaehlte Zeile hervorheben und ins Sichtfeld holen - die Tabelle ist
+// nur knapp 200 px hoch, sonst steht die Markierung ausserhalb.
+function tabelleMarkieren() {
+    var ziel = document.getElementById("tabelle");
+    if (!ziel) return;
+    var zeilen = ziel.querySelectorAll("tr[data-nr]");
+    Array.prototype.forEach.call(zeilen, function (tr) {
+        var an = parseInt(tr.dataset.nr, 10) === gewaehlterPunkt;
+        tr.classList.toggle("gewaehlt", an);
+        if (!an) return;
+        // Bewusst nicht scrollIntoView(): das scrollt den naechsten scrollbaren
+        // Vorfahren - und das ist hier die ganze Schublade, deren Kopfzeile und
+        // Graph dabei aus dem Bild wandern. Gescrollt wird nur die Tabelle.
+        // Gerechnet wird ueber die Bildschirmrechtecke und nicht ueber
+        // offsetTop: das bezieht sich auf den naechsten positionierten
+        // Vorfahren, der hier nicht der Scrollkasten ist.
+        var rZ = ziel.getBoundingClientRect(), rT = tr.getBoundingClientRect();
+        if (rT.top < rZ.top)         ziel.scrollTop += rT.top - rZ.top;
+        else if (rT.bottom > rZ.bottom) ziel.scrollTop += rT.bottom - rZ.bottom;
     });
-    ziel.innerHTML = h + "</tbody></table>";
 }
 
 // =====================================================================
@@ -3786,6 +4059,32 @@ window.addEventListener("resize", function () { graphZeichnen(); });
 // die Leinwand ihre alte Groesse und ihr altes Seitenverhaeltnis: das Bild waere
 // beschnitten, und - schlimmer - der Mausstrahl traefe nicht mehr das, was man
 // sieht. Ein toggle ist kein resize, das Ereignis kommt also nicht von selbst.
+an("btnAbspielen", "click", abspielenUmschalten);
+
+an("graph", "click", function (ev) {
+    var r = ev.target.getBoundingClientRect();
+    var n = punktBeiPixel(ev.clientX - r.left, ev.clientY - r.top);
+    if (n >= 0) { abspielenStoppen(); punktZeigen(n); }
+});
+
+an("graph", "mousemove", function (ev) {
+    var r = ev.target.getBoundingClientRect();
+    var n = punktBeiPixel(ev.clientX - r.left, ev.clientY - r.top);
+    if (n !== fadenkreuz) { fadenkreuz = n; graphZeichnen(); }
+});
+
+an("graph", "mouseleave", function () {
+    if (fadenkreuz !== -1) { fadenkreuz = -1; graphZeichnen(); }
+});
+
+// Klick in der Tabelle wirkt in die Gegenrichtung.
+an("tabelle", "click", function (ev) {
+    var tr = ev.target.closest ? ev.target.closest("tr[data-nr]") : null;
+    if (!tr) return;
+    abspielenStoppen();
+    punktZeigen(parseInt(tr.dataset.nr, 10));
+});
+
 an("schublade", "toggle", function () {
     ansichtAnpassen();
     kameraSetzen();
@@ -3826,6 +4125,14 @@ window.addEventListener("keydown", function (ev) {
             szeneAufbauen(); statusAktualisieren();
         }
         return;
+    }
+    if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+        if (punkteQuelle()) {
+            ev.preventDefault();
+            abspielenStoppen();
+            punktWeiter(ev.key === "ArrowRight" ? 1 : -1);
+            return;
+        }
     }
     if (ev.key >= "1" && ev.key <= "5") {
         var k = { "1": "wkzZeichnen", "2": "wkzAuswahl", "3": "wkzLoeschen",
@@ -3895,17 +4202,51 @@ window.molbau = {
         kameraSetzen();
     },
     koord:     koordinateAusIds,
+    punktZeigen: punktZeigen,
+    // Kraftfeldenergie der aktuellen Geometrie - zum Nachrechnen, ob eine
+    // zurueckgeholte Struktur wirklich zur angezeigten Energie gehoert.
+    energie: function () {
+        var terme = kraftfeldAufbauen(), x = [], g = [];
+        molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+        return energieUndGradient(terme, x, g);
+    },
+    gewaehlterPunkt: function () { return gewaehlterPunkt; },
+    _bilder: function () { return letzteBilder; },
+    _graphKlick: function (mx, my) {
+        var n = punktBeiPixel(mx, my);
+        if (n >= 0) punktZeigen(n);
+        return n;
+    },
+    _pixelFuerPunkt: function (n) {
+        if (!graphAbbildung || !graphDaten) return null;
+        var p = graphDaten.punkte[n];
+        return p ? { x: graphAbbildung.px(p.x), y: graphAbbildung.py(p.y) } : null;
+    },
     // Scan ohne Warten auf den Zeichentakt - fuer die Pruefungen.
     scan: function (bedingungen, nr, start, ende, punkte, schwelle) {
+        // Wie ein Knopfdruck: erst anhalten, was gerade laeuft - sonst
+        // veroeffentlicht dessen Ende spaeter seinen Verlauf und ueberschreibt
+        // den hier erzeugten.
+        if (laeuft) optimierungStoppen("Angehalten");
+        if (scanLauf) scanStoppen("Angehalten");
         var sc = new Scan(bedingungen, nr, start, ende, punkte, schwelle);
         var wache = 0;
         while (!sc.einSchritt() && ++wache < 5000000) { /* laeuft */ }
+        letzterScan = sc; letzterVerlauf = null; letzteBilder = null;
+        gewaehlterPunkt = -1;
+        schubladeOeffnen("Scan");
         szeneAufbauen(); statusAktualisieren();
+        graphZeichnen(); tabelleZeichnen();
         return sc;
     },
     // Zwangsoptimierung ohne Warten auf den Zeichentakt - fuer die Pruefungen
     // und fuer die Konsole.
     zwangOptimiere: function (bedingungen, maxSchritte, schwelle) {
+        // Wie ein Knopfdruck: erst anhalten, was gerade laeuft - sonst
+        // veroeffentlicht dessen Ende spaeter seinen Verlauf und ueberschreibt
+        // den hier erzeugten.
+        if (laeuft) optimierungStoppen("Angehalten");
+        if (scanLauf) scanStoppen("Angehalten");
         var zs = (bedingungen || []).map(function (b) {
             return zwangAnlegen(b.typ, b.ids, b.wert);
         });
@@ -3913,8 +4254,12 @@ window.molbau = {
         while (!l.fehler && l.schritt < (maxSchritte || MAX_SCHRITTE)) {
             if (l.einSchritt()) break;
         }
+        l.abschliessen();
+        letzterVerlauf = l.verlauf; letzteBilder = l.bilder; letzterScan = null;
+        gewaehlterPunkt = -1;
         l.zurueckschreiben();
         positionenAktualisieren(); statusAktualisieren();
+        graphZeichnen(); tabelleZeichnen();
         return { schritte: l.schritt, E: l.E, maxKraft: l.maxKraft,
                  mult: l.mult, fehler: l.fehler, verlauf: l.verlauf,
                  konvergiert: !l.fehler && l.maxKraft < l.schwelle };
@@ -3965,10 +4310,19 @@ window.molbau = {
     },
     // Laeuft durch, ohne auf den Zeichentakt zu warten - fuer Pruefungen.
     optimiere: function (maxSchritte) {
+        // Wie ein Knopfdruck: erst anhalten, was gerade laeuft - sonst
+        // veroeffentlicht dessen Ende spaeter seinen Verlauf und ueberschreibt
+        // den hier erzeugten.
+        if (laeuft) optimierungStoppen("Angehalten");
+        if (scanLauf) scanStoppen("Angehalten");
         var l = new FireLauf(), fertig = false;
         while (!fertig && l.schritt < (maxSchritte || MAX_SCHRITTE)) fertig = l.einSchritt();
+        l.abschliessen();
+        letzterVerlauf = l.verlauf; letzteBilder = l.bilder; letzterScan = null;
+        gewaehlterPunkt = -1;
         l.zurueckschreiben();
         positionenAktualisieren(); statusAktualisieren();
+        graphZeichnen(); tabelleZeichnen();
         return { schritte: l.schritt, E: l.E, maxKraft: l.maxKraft,
                  konvergiert: l.maxKraft < KRAFT_SCHWELLE };
     },
