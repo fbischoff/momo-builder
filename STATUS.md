@@ -54,6 +54,73 @@ Zum Ausliefern die beiden Dateien `index.html` und `vendor/three.min.js`
 zusammen auf den Webserver kopieren, Verzeichnisstruktur beibehalten - oder
 `deploy/www2/deploy.sh` benutzen (siehe unten).
 
+## Rechnen mit GFN2-xTB auf bra08
+
+Das Kraftfeld bleibt Voreinstellung und laeuft im Browser. Zuschaltbar ist
+**GFN2-xTB auf bra08** - fuer alles, was ein Kraftfeld prinzipiell nicht kann.
+Der Anlass war ein Ethen-Scan ueber den Diederwinkel: die C=C muss sich beim
+Verdrillen verlaengern, weil die pi-Bindung bricht. Im Kraftfeld ist die
+Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
+
+| C=C ueber 0 bis 84 Grad | |
+|---|---|
+| Kraftfeld | +0.0002 A |
+| GFN2-xTB | **+0.0214 A** |
+
+```
+Browser --https--> www2 (xtb.cgi) --ssh--> bra08 (~/bin/xtb-dienst) --> xtb
+```
+
+Der Browser kann kein SSH, also vermittelt ein CGI. Dass es auf **www2** sitzt
+und nicht auf bra08, hat einen handfesten Grund: gleiche Herkunft wie die Seite.
+Damit entfaellt CORS, und vor allem entfaellt Mixed Content - eine https-Seite
+darf kein http laden, und bra08 hat kein Zertifikat.
+
+**Nicht ein Gradient je Schritt, sondern der ganze Auftrag.** Ein SSH-Aufruf
+kostet rund eine Sekunde, die Rechnung selbst Millisekunden (gemessen: 16 ms
+fuer Ethen). Pro Schritt zu fragen hiesse 100 s fuer eine Optimierung. xtb kann
+relaxed scans selbst, also wandert der komplette Auftrag hinueber - zehn Punkte
+in unter zwei Sekunden. Das Ergebnis (`xtbscan.log`) ist ein Mehrbild-XYZ mit
+Energien und faellt ohne Umweg in Kurve, Tabelle und die anklickbaren Punkte.
+
+### Einrichten
+
+```bash
+# 1. Schluessel auf www2 erzeugen
+ssh <konto>@www2.hu-berlin.de \
+    "ssh-keygen -t ed25519 -N '' -f ~/.ssh/bra08_xtb -C molbau-xtb && cat ~/.ssh/bra08_xtb.pub"
+
+# 2. auf bra08 eintragen - MIT erzwungenem Kommando
+ssh flbi@bra08.chemie.hu-berlin.de \
+    'echo "command=\"/users/flbi/bin/xtb-dienst\",no-pty,no-port-forwarding,\
+no-agent-forwarding,no-X11-forwarding <SCHLUESSEL>" >> ~/.ssh/authorized_keys'
+
+# 3. Klassenpasswort fuer den Rechendienst
+ssh <konto>@www2.hu-berlin.de \
+    "printf 'molbau:%s\n' \"\$(openssl passwd -apr1 'PASSWORT')\" > ~/molekuelbaukasten/.htpasswd"
+```
+
+Ohne www2 geht es auch: `python3 deploy/lokal/xtb-helfer.py` startet denselben
+Dienst auf dem eigenen Rechner (Adresse `http://127.0.0.1:8738/` im Baukasten
+eintragen). Braucht einen eigenen SSH-Zugang zu bra08.
+
+### Was den Zugang absichert
+
+| Massnahme | wogegen |
+|---|---|
+| **Erzwungenes Kommando** in `authorized_keys` | Der Schluessel auf dem Webserver kann auf bra08 **nichts** starten ausser diesem einen Skript. Wer www2 uebernimmt, bekommt keine Shell. |
+| **Basic Auth** nur auf `xtb.cgi` | Ohne Passwort waere das ein offener Rechenzugang unter HU-Namen. Die Seite selbst bleibt oeffentlich - sie kann fuer sich genommen nur im Browser rechnen. |
+| **Pruefung im Dienst, nicht im CGI** | Elementliste, Zahlenbereiche, Atomnummern, Auftragsart. Nutzereingaben beruehren nirgends eine Shell: xtb wird als Argumentliste gestartet, die Eingabedateien aus geprueften Zahlen gebaut. Nachgemessen: `"0; rm -rf /tmp/x"` als Koordinate wird abgewiesen. |
+| **Grenzen** | 100 Atome, 120 s, 60 Scanpunkte, 4 Kerne, 2 MB je Anfrage. |
+| **Gegenprobe beim Deploy** | `deploy.sh` ruft `.ssh/bra08_xtb` und `.htpasswd` von aussen ab und bricht ab, wenn eine davon nicht mit 403/404 antwortet. Das Home **ist** auf www2 die DocumentRoot - Apache sperrt Punktdateien zwar von sich aus (nachgemessen), aber eine geaenderte Konfiguration wuerde das still aufheben. |
+
+### Grenzen
+
+GFN2-xTB ist eine Einzelreferenzmethode. Die Ethen-Barriere kommt mit 25 statt
+etwa 65 kcal/mol heraus - verdrilltes Ethen ist ein Diradikal, und dafuer ist
+die Methode nicht gemacht. Fuer die Lehre ist gerade das ein brauchbarer Punkt:
+Kraftfeld gar nichts, xtb qualitativ richtig und quantitativ daneben, und warum.
+
 ## Ausliefern auf www2
 
     deploy/www2/deploy.sh                 # hochladen, Rechte, Pruefung
@@ -80,7 +147,7 @@ Einzelheiten in `deploy/www2/README.md`.
 python3 test/testlauf.py
 ```
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 116 Faelle:
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 130 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
 (Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo) und die

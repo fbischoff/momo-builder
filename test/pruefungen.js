@@ -921,6 +921,100 @@ block("Kurvenpunkte", function () {
     document.getElementById("schublade").open = false;
 });
 
+// ---- Anbindung des xtb-Rechendienstes ----
+// Geprueft wird ohne Netz: das Zerlegen der Antwort und das Verpacken in die
+// Gestalt, die Kurve und Tabelle erwarten. Der Weg ueber SSH laesst sich hier
+// nicht nachstellen, das Verarbeiten der Antwort dafuer vollstaendig.
+block("xtb-Anbindung", function () {
+    var TRAJ =
+        "6\n energy: -6.271260191204 xtb: 6.7.1\n" +
+        "C  0.000000  0.000000  0.000000\n" +
+        "C  1.316200  0.000000  0.000000\n" +
+        "H -0.564000  0.921000  0.000000\n" +
+        "H -0.564000 -0.921000  0.000000\n" +
+        "H  1.880200  0.921000  0.000000\n" +
+        "H  1.880200 -0.921000  0.000000\n" +
+        "6\n energy: -6.231400000000 xtb: 6.7.1\n" +
+        "C  0.000000  0.000000  0.000000\n" +
+        "C  1.337700  0.000000  0.000000\n" +
+        "H -0.564000  0.921000  0.000000\n" +
+        "H -0.564000 -0.921000  0.000000\n" +
+        "H  1.901700  0.000000  0.921000\n" +
+        "H  1.901700  0.000000 -0.921000\n";
+
+    var b = M._trajektorieLesen(TRAJ);
+    pruef("Trajektorie wird in Bilder zerlegt", b.length === 2, b.length + " Bilder");
+    pruef("Energien werden gelesen",
+          Math.abs(b[0].Eh + 6.271260191204) < 1e-12 &&
+          Math.abs(b[1].Eh + 6.2314) < 1e-12,
+          b[0].Eh + " / " + b[1].Eh);
+    pruef("Koordinaten werden gelesen",
+          b[0].pos.length === 18 && Math.abs(b[0].pos[3] - 1.3162) < 1e-5,
+          "C2 bei x = " + b[0].pos[3].toFixed(4));
+
+    // Windows-Zeilenenden und Leerzeilen duerfen nicht stoeren
+    var bCr = M._trajektorieLesen(TRAJ.replace(/\n/g, "\r\n") + "\r\n\r\n");
+    pruef("CRLF und Leerzeilen stoeren nicht", bCr.length === 2, bCr.length + " Bilder");
+
+    // --- Verpacken ---
+    M.laden("6\n\nC 0 0 0\nC 1.33 0 0\nH -0.564 0.921 0\nH -0.564 -0.921 0\n" +
+            "H 1.894 0.921 0\nH 1.894 -0.921 0\n");
+    var id = M.molekuel().atome.map(function (a) { return a.id; });
+    var zw = M._zwaenge();
+    zw.length = 0;
+    zw.push({ typ: "dieder", ids: [id[2], id[0], id[1], id[4]], wert: 0 });
+
+    var sc = M._xtbScanVerpacken({ trajektorie: TRAJ, sekunden: 0.1 }, 0, 0, 90);
+    pruef("Scan wird verpackt", sc.punkte.length === 2 && sc.posBilder.length === 2,
+          sc.punkte.length + " Punkte");
+    pruef("Energien relativ zum Minimum, in kcal/mol",
+          Math.abs(sc.punkte[0].E) < 1e-9 &&
+          Math.abs(sc.punkte[1].E - 25.0128) < 0.01,
+          sc.punkte[0].E.toFixed(4) + " / " + sc.punkte[1].E.toFixed(4));
+    pruef("absolute Energie bleibt erhalten",
+          Math.abs(sc.punkte[0].Eh + 6.271260191204) < 1e-12,
+          sc.punkte[0].Eh.toFixed(8) + " Eh");
+    // Der Ist-Wert wird aus der Geometrie gemessen, nicht vom Sollwert kopiert
+    pruef("Ist-Wert kommt aus der Geometrie",
+          Math.abs(sc.punkte[0].ist) < 0.01 && Math.abs(Math.abs(sc.punkte[1].ist) - 90) < 0.01,
+          sc.punkte[0].ist.toFixed(2) + " / " + sc.punkte[1].ist.toFixed(2) + " Grad");
+    pruef("die Tabelle bekommt Zeilen",
+          document.querySelectorAll("#tabelle tr[data-nr]").length === 2,
+          document.querySelectorAll("#tabelle tr[data-nr]").length + " Zeilen");
+
+    // Anklicken muss die Geometrie des Bildes zeigen
+    M.punktZeigen(1);
+    pruef("Klick auf den zweiten Punkt zeigt dessen C=C",
+          Math.abs(M.koord([id[0], id[1]]).anzeige - 1.3377) < 1e-4,
+          M.koord([id[0], id[1]]).anzeige.toFixed(4) + " A");
+
+    // CSV und Trajektorie
+    pruef("CSV enthaelt beide Punkte und die absolute Energie",
+          sc.alsCsv().split("\n").length >= 4 && /-6\.27126/.test(sc.alsCsv()),
+          sc.alsCsv().split("\n")[2]);
+    pruef("Trajektorie hat zwei Bilder",
+          sc.alsTrajektorie().split("\n").filter(function (z) {
+              return z.trim() === "6"; }).length === 2,
+          "ok");
+
+    // --- Geometrie uebernehmen erhaelt die Topologie ---
+    M.laden("6\n\nC 0 0 0\nC 1.33 0 0\nH -0.564 0.921 0\nH -0.564 -0.921 0\n" +
+            "H 1.894 0.921 0\nH 1.894 -0.921 0\n");
+    var ordVor = M.molekuel().bindungen.map(function (x) { return x.ordnung; });
+    M._koordinatenUebernehmen(TRAJ);
+    var ordNach = M.molekuel().bindungen.map(function (x) { return x.ordnung; });
+    pruef("Geometrie uebernehmen erhaelt Bindungen und Ordnungen",
+          ordNach.length === ordVor.length &&
+          ordNach.every(function (o, i) { return o === ordVor[i]; }),
+          "[" + ordVor.join("") + "] -> [" + ordNach.join("") + "]");
+
+    var geworfen = false;
+    try { M._koordinatenUebernehmen("3\n\nC 0 0 0\nH 1 0 0\nH 0 1 0\n"); }
+    catch (e) { geworfen = /passt nicht/.test(e.message); }
+    pruef("falsche Atomzahl wird abgewiesen", geworfen,
+          geworfen ? "mit klarer Meldung" : "still durchgelassen");
+});
+
 // ---- Rechenzeit ----
 // Nicht die Grafik, sondern das Kraftfeld: es laeuft zwoelfmal je Bild, also
 // muessen zwoelf Schritte deutlich unter 16.7 ms bleiben, damit die Optimierung

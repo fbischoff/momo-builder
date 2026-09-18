@@ -320,6 +320,31 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 </div>
             </details>
 
+            <details class="block block-rechner" id="abschnittRechner">
+                <summary>Rechner <span id="rechnerMarke"></span></summary>
+                <div class="feldzeile">
+                    <label for="rechnerArt">Methode</label>
+                    <select id="rechnerArt" style="flex:1">
+                        <option value="kraftfeld">Kraftfeld (UFF-artig, im Browser)</option>
+                        <option value="xtb">GFN2-xTB (auf bra08)</option>
+                    </select>
+                </div>
+                <div id="xtbFelder" style="display:none">
+                    <div class="feldzeile">
+                        <label for="xtbUrl">Dienst</label>
+                        <input type="text" id="xtbUrl" style="flex:1" placeholder="xtb.cgi">
+                    </div>
+                    <div class="feldzeile">
+                        <label for="xtbPasswort">Passwort</label>
+                        <input type="password" id="xtbPasswort" style="flex:1">
+                    </div>
+                    <div class="knopfreihe">
+                        <button id="btnXtbPruefen">Verbindung pruefen</button>
+                    </div>
+                    <p class="hinweis" id="xtbStatus">Noch nicht geprueft.</p>
+                </div>
+            </details>
+
             <details class="block block-zwang" id="abschnittZwang">
                 <summary>Zwangsbedingungen <span id="zwangZahl"></span></summary>
                 <p class="hinweis" id="zwangHinweis">
@@ -3507,6 +3532,254 @@ function scanTakt() {
 }
 
 // =====================================================================
+// RECHENDIENST (GFN2-xTB auf bra08)
+// =====================================================================
+// Der Browser kann kein SSH. Deshalb sitzt auf www2 ein CGI, das den Auftrag
+// per SSH an bra08 weiterreicht - gleiche Herkunft wie diese Seite, also kein
+// CORS und kein Mixed-Content-Problem.
+//
+// Ein Gradient je Optimierungsschritt kommt nicht in Frage: ein SSH-Aufruf
+// kostet rund eine Sekunde, die Rechnung selbst nur Millisekunden. Deshalb
+// wandert immer der *ganze* Auftrag hinueber - optimieren oder scannen - und
+// xtb erledigt ihn drueben am Stueck. Ein kompletter relaxed scan mit zehn
+// Punkten dauert so unter zwei Sekunden.
+
+var HARTREE = 627.5094740631; // kcal/mol
+
+var rechner = { art: "kraftfeld", url: "", passwort: "", bereit: false, laeuft: false };
+
+function xtbAktiv() { return rechner.art === "xtb"; }
+
+function dienstKopf() {
+    var k = { "content-type": "application/json" };
+    // Basic Auth ausdruecklich mitschicken, statt den Browser fragen zu lassen:
+    // bei fetch loest ein 401 keinen Anmeldedialog aus, es gaebe nur einen
+    // Fehler ohne Erklaerung.
+    if (rechner.passwort) k["Authorization"] = "Basic " + btoa("molbau:" + rechner.passwort);
+    return k;
+}
+
+function dienstRufen(auftrag) {
+    if (!rechner.url) return Promise.reject(new Error("Keine Adresse fuer den Rechendienst."));
+    return fetch(rechner.url, { method: "POST", headers: dienstKopf(),
+                                body: JSON.stringify(auftrag) })
+        .then(function (r) {
+            if (r.status === 401) throw new Error("Passwort wurde abgelehnt.");
+            return r.text().then(function (t) {
+                var j;
+                try { j = JSON.parse(t); }
+                catch (e) { throw new Error("Keine gueltige Antwort (HTTP " + r.status + ")"); }
+                if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
+                return j;
+            });
+        });
+}
+
+function atomeFuerDienst() {
+    return molekuel.atome.map(function (a) {
+        return [ELEMENTE[a.el].symbol, a.x, a.y, a.z];
+    });
+}
+
+// Zwaenge auf 1-basierte Atomnummern umrechnen, wie xtb sie erwartet.
+function zwaengeFuerDienst() {
+    var pos = {};
+    molekuel.atome.forEach(function (a, i) { pos[a.id] = i + 1; });
+    var raus = [];
+    zwaengeUI.forEach(function (z) {
+        var nummern = z.ids.map(function (id) { return pos[id]; });
+        if (nummern.some(function (n) { return !n; })) return;
+        raus.push({ typ: z.typ, atome: nummern, wert: z.wert });
+    });
+    return raus;
+}
+
+// Ungepaarte Elektronen aus der Multiplizitaet.
+function uhfFuerDienst() { return Math.max(0, multiplizitaet() - 1); }
+
+// Ein Mehrbild-XYZ (xtbscan.log) in Energien und Koordinaten zerlegen.
+function trajektorieLesen(text) {
+    var zeilen = String(text || "").split(/\r\n|\r|\n/);
+    var bilder = [], i = 0;
+    while (i < zeilen.length) {
+        var kopf = zeilen[i].trim();
+        if (!/^\d+$/.test(kopf)) { i++; continue; }
+        var n = parseInt(kopf, 10);
+        var kommentar = zeilen[i+1] || "";
+        var m = kommentar.match(/energy:\s*(-?\d+\.\d+)/i);
+        var pos = new Float32Array(3 * n), gut = true;
+        for (var a = 0; a < n; a++) {
+            var t = (zeilen[i+2+a] || "").trim().split(/\s+/);
+            if (t.length < 4) { gut = false; break; }
+            pos[3*a]   = parseFloat(t[1]);
+            pos[3*a+1] = parseFloat(t[2]);
+            pos[3*a+2] = parseFloat(t[3]);
+        }
+        if (gut) bilder.push({ Eh: m ? parseFloat(m[1]) : NaN, pos: pos });
+        i += 2 + n;
+    }
+    return bilder;
+}
+
+// Koordinaten aus einem einzelnen XYZ uebernehmen - nur Positionen, die
+// Topologie bleibt. Die Reihenfolge stimmt, weil wir sie so hingeschickt haben.
+function koordinatenUebernehmen(xyzText) {
+    var b = trajektorieLesen(xyzText);
+    if (!b.length) throw new Error("Antwort enthielt keine Geometrie.");
+    var pos = b[b.length - 1].pos;
+    if (pos.length !== molekuel.atome.length * 3) {
+        throw new Error("Die Antwort passt nicht zum Molekuel.");
+    }
+    molekuel.atome.forEach(function (a, i) {
+        a.x = pos[3*i]; a.y = pos[3*i+1]; a.z = pos[3*i+2];
+    });
+}
+
+function rechnerMelden(text, fehler) {
+    var p = document.getElementById("xtbStatus");
+    if (p) { p.textContent = text; p.style.color = fehler ? "#c0392b" : "#7a8894"; }
+    var m = document.getElementById("rechnerMarke");
+    if (m) m.textContent = xtbAktiv() ? (rechner.bereit ? "- xTB bereit" : "- xTB") : "";
+}
+
+function xtbPruefen() {
+    if (!rechner.url) { rechnerMelden("Keine Adresse eingetragen.", true); return; }
+    rechnerMelden("Verbindung wird geprueft ...");
+    fetch(rechner.url, { headers: dienstKopf() })
+        .then(function (r) {
+            if (r.status === 401) throw new Error("Passwort wurde abgelehnt.");
+            return r.text().then(function (t) {
+                var j;
+                try { j = JSON.parse(t); }
+                catch (e) {
+                    // Eine HTML-Seite statt JSON heisst fast immer: an dieser
+                    // Adresse liegt der Dienst nicht. Das ist eine nuetzlichere
+                    // Auskunft als der Parserfehler.
+                    throw new Error("HTTP " + r.status + " - dort antwortet kein Rechendienst.");
+                }
+                return j;
+            });
+        })
+        .then(function (j) {
+            rechner.bereit = !!j.ok;
+            rechnerMelden(j.ok ? "Dienst erreichbar (" + (j.ziel || "bra08") + ")."
+                               : ("Dienst meldet: " + (j.fehler || "?")), !j.ok);
+        })
+        .catch(function (e) {
+            rechner.bereit = false;
+            rechnerMelden("Nicht erreichbar: " + e.message, true);
+        });
+}
+
+function xtbBeschaeftigt(an, was) {
+    rechner.laeuft = an;
+    document.getElementById("btnOpt").disabled = an;
+    document.getElementById("btnScan").disabled = an;
+    if (an) melde(was + " laeuft auf bra08 ...");
+}
+
+function xtbOptimieren() {
+    if (molekuel.atome.length < 2) { melde("Zu wenig Atome.", true); return; }
+    xtbBeschaeftigt(true, "Optimierung");
+    var vorher = schnappschuss();
+    dienstRufen({ auftrag: "opt", atome: atomeFuerDienst(), ladung: ladung(),
+                  uhf: uhfFuerDienst(), zwaenge: zwaengeFuerDienst() })
+        .then(function (j) {
+            merken();
+            koordinatenUebernehmen(j.geometrie);
+            letzterScan = null; letzterVerlauf = null; letzteBilder = null;
+            gewaehlterPunkt = -1;
+            positionenAktualisieren(); messwertAktualisieren(); statusAktualisieren();
+            graphZeichnen(); tabelleZeichnen();
+            document.getElementById("energie").textContent =
+                "E = " + j.energie.toFixed(6) + " Eh (GFN2-xTB)";
+            rechner.bereit = true;
+            rechnerMelden("Dienst erreichbar, zuletzt " + j.sekunden + " s gerechnet.");
+            melde("xTB fertig in " + j.sekunden + " s");
+        })
+        .catch(function (e) { melde("xTB: " + e.message, true); })
+        .then(function () { xtbBeschaeftigt(false); });
+}
+
+// Das Ergebnis eines xtb-Scans so verpacken, dass Kurve, Tabelle und die
+// anklickbaren Punkte es unveraendert verarbeiten koennen - dieselbe Gestalt
+// wie ein Scan des eigenen Optimierers.
+function xtbScanVerpacken(j, nr, von, bis) {
+    var bilder = trajektorieLesen(j.trajektorie);
+    if (!bilder.length) throw new Error("Der Scan lieferte keine Trajektorie.");
+    var z = zwaengeUI[nr];
+    var idx = idsZuIndizes(z.ids);
+    var minE = Math.min.apply(null, bilder.map(function (b) { return b.Eh; }));
+
+    var punkte = [], posBilder = [], xyzBilder = [];
+    bilder.forEach(function (b, i) {
+        var soll = von + (bis - von) * i / Math.max(1, bilder.length - 1);
+        var ist = soll;
+        if (idx && b.pos.length === molekuel.atome.length * 3) {
+            ist = nachAussen(z.typ, innereKoordinate(z.typ, idx, Array.from(b.pos)).wert);
+        }
+        // Energien relativ zum Minimum in kcal/mol: absolute Hartree-Werte
+        // sagen auf einer Kurve nichts, Barrieren liest man so direkt ab.
+        var Erel = (b.Eh - minE) * HARTREE;
+        punkte.push({ soll: soll, ist: ist, E: Erel, Eh: b.Eh, mult: [],
+                      schritte: null, konvergiert: true });
+        posBilder.push({ schritt: i, E: Erel, pos: b.pos });
+        var zeilen = [String(molekuel.atome.length),
+                      "Scan " + soll.toFixed(4) + "   E = " + b.Eh.toFixed(8) + " Eh"];
+        molekuel.atome.forEach(function (a, k) {
+            zeilen.push(ELEMENTE[a.el].symbol.padEnd(3) +
+                        f(b.pos[3*k], 12, 6) + f(b.pos[3*k+1], 12, 6) + f(b.pos[3*k+2], 12, 6));
+        });
+        xyzBilder.push(zeilen.join("\n") + "\n");
+    });
+
+    return {
+        punkte: punkte, posBilder: posBilder, bilder: xyzBilder,
+        zwaenge: [{ typ: z.typ, ids: z.ids }], nr: 0, n: punkte.length,
+        alsTrajektorie: function () { return xyzBilder.join(""); },
+        alsCsv: function () {
+            var e = z.typ === "abstand" ? "A" : "Grad";
+            var r = ["# GFN2-xTB relaxed scan ueber " + z.typ + " (" + e + ")",
+                     "soll;ist;E_rel_kcal_pro_mol;E_absolut_Eh"];
+            punkte.forEach(function (p) {
+                r.push([p.soll.toFixed(6), p.ist.toFixed(6),
+                        p.E.toFixed(6), p.Eh.toFixed(8)].join(";"));
+            });
+            return r.join("\n") + "\n";
+        }
+    };
+}
+
+function xtbScannen() {
+    if (!zwaengeUI.length) { melde("Erst eine Zwangsbedingung anlegen.", true); return; }
+    var nr  = document.getElementById("scanWelche").value | 0;
+    var von = parseFloat(document.getElementById("scanVon").value);
+    var bis = parseFloat(document.getElementById("scanBis").value);
+    var np  = parseInt(document.getElementById("scanPunkte").value, 10);
+    if (isNaN(von) || isNaN(bis) || !(np >= 2)) { melde("Scanbereich unvollstaendig.", true); return; }
+
+    xtbBeschaeftigt(true, "Scan");
+    dienstRufen({ auftrag: "scan", atome: atomeFuerDienst(), ladung: ladung(),
+                  uhf: uhfFuerDienst(), zwaenge: zwaengeFuerDienst(),
+                  scan: { nr: nr, von: von, bis: bis, punkte: np } })
+        .then(function (j) {
+            merken();
+            letzterScan = xtbScanVerpacken(j, nr, von, bis);
+            letzterVerlauf = null; letzteBilder = null;
+            gewaehlterPunkt = -1;
+            schubladeOeffnen("Scan (GFN2-xTB)");
+            graphZeichnen(); tabelleZeichnen();
+            punktZeigen(0);
+            rechner.bereit = true;
+            rechnerMelden("Dienst erreichbar, zuletzt " + j.sekunden + " s gerechnet.");
+            melde("xTB-Scan fertig: " + letzterScan.punkte.length +
+                  " Punkte in " + j.sekunden + " s");
+        })
+        .catch(function (e) { melde("xTB: " + e.message, true); })
+        .then(function () { xtbBeschaeftigt(false); });
+}
+
+// =====================================================================
 // DIAGRAMM
 // =====================================================================
 // Canvas 2D und nicht SVG: der PNG-Export ist damit ein toDataURL() ohne
@@ -3833,7 +4106,8 @@ function tabelleZeichnen() {
             h += '<tr data-nr="' + n + '"><td>' + p.soll.toFixed(3) + "</td><td>" +
                  p.ist.toFixed(3) + "</td><td>" + p.E.toFixed(4) + "</td><td>" +
                  (p.mult[0] === undefined ? "-" : p.mult[0].toFixed(3)) +
-                 "</td><td>" + p.schritte + "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
+                 "</td><td>" + (p.schritte === null ? "-" : p.schritte) +
+                 "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
                  ">" + (p.konvergiert ? "ja" : "nein") + "</td></tr>";
         });
         h += "</tbody></table>";
@@ -3938,6 +4212,7 @@ Array.prototype.forEach.call(document.querySelectorAll(".wkz[data-wkz]"), functi
 });
 
 an("btnOpt", "click", function () {
+    if (xtbAktiv()) { if (!rechner.laeuft) xtbOptimieren(); return; }
     if (laeuft) optimierungStoppen("Angehalten"); else optimierungStarten();
 });
 an("btnHzu", "click", function () {
@@ -4014,6 +4289,7 @@ an("scanWelche", "change", function () {
 });
 
 an("btnScan", "click", function () {
+    if (xtbAktiv()) { if (!rechner.laeuft) xtbScannen(); return; }
     if (scanLauf) scanStoppen("Angehalten"); else scanStarten();
 });
 
@@ -4059,6 +4335,29 @@ window.addEventListener("resize", function () { graphZeichnen(); });
 // die Leinwand ihre alte Groesse und ihr altes Seitenverhaeltnis: das Bild waere
 // beschnitten, und - schlimmer - der Mausstrahl traefe nicht mehr das, was man
 // sieht. Ein toggle ist kein resize, das Ereignis kommt also nicht von selbst.
+// --- Rechner umschalten ---
+an("rechnerArt", "change", function () {
+    rechner.art = document.getElementById("rechnerArt").value;
+    document.getElementById("xtbFelder").style.display = xtbAktiv() ? "block" : "none";
+    document.getElementById("btnOpt").textContent =
+        xtbAktiv() ? "Mit xTB optimieren" : "Optimieren";
+    if (xtbAktiv()) {
+        document.getElementById("abschnittRechner").open = true;
+        if (!rechner.bereit && rechner.url) xtbPruefen();
+    }
+    rechnerMelden(rechner.bereit ? "Dienst erreichbar." : "Noch nicht geprueft.");
+});
+an("xtbUrl", "input", function () {
+    rechner.url = document.getElementById("xtbUrl").value.trim();
+    rechner.bereit = false;
+    rechnerMelden("Noch nicht geprueft.");
+});
+an("xtbPasswort", "input", function () {
+    rechner.passwort = document.getElementById("xtbPasswort").value;
+    rechner.bereit = false;
+});
+an("btnXtbPruefen", "click", xtbPruefen);
+
 an("btnAbspielen", "click", abspielenUmschalten);
 
 an("graph", "click", function (ev) {
@@ -4169,6 +4468,14 @@ function bild() {
     if (werkzeug === "messen" && auswahl.atome.length) etikettenZeichnen();
 }
 
+// Der Dienst liegt neben der Seite. Unter file:// gibt es keinen - dann bleibt
+// das Feld leer, und wer einen eigenen Helfer laufen hat, traegt dessen
+// Adresse ein.
+if (location.protocol === "http:" || location.protocol === "https:") {
+    rechner.url = "xtb.cgi";
+    document.getElementById("xtbUrl").value = "xtb.cgi";
+}
+
 pseAufbauen();
 zwangListeZeichnen();
 elementWaehlen(6);
@@ -4203,6 +4510,15 @@ window.molbau = {
     },
     koord:     koordinateAusIds,
     punktZeigen: punktZeigen,
+    _trajektorieLesen: trajektorieLesen,
+    _koordinatenUebernehmen: koordinatenUebernehmen,
+    _xtbScanVerpacken: function (j, nr, von, bis) {
+        letzterScan = xtbScanVerpacken(j, nr, von, bis);
+        letzterVerlauf = null; letzteBilder = null; gewaehlterPunkt = -1;
+        graphZeichnen(); tabelleZeichnen();
+        return letzterScan;
+    },
+    _zwaenge: function () { return zwaengeUI; },
     // Kraftfeldenergie der aktuellen Geometrie - zum Nachrechnen, ob eine
     // zurueckgeholte Struktur wirklich zur angezeigten Energie gehoert.
     energie: function () {

@@ -18,7 +18,30 @@ Options -Indexes
     ExpiresByType text/html "access plus 0 seconds"
 </IfModule>
 
-# --- Zugangsschutz (normalerweise nicht noetig) -------------------------------
+# --- Rechendienst ------------------------------------------------------------
+# xtb.cgi vermittelt zwischen Browser und bra08. Auf www2 laeuft CGI ueber
+# cgiwrap, Apache ruft das Skript also direkt auf.
+Options +ExecCGI
+AddHandler cgi-script .cgi
+
+# Der Rechendienst bekommt ein Passwort, die Seite selbst nicht. Ohne Schutz
+# waere das ein offener Rechenzugang unter HU-Namen: jeder koennte Auftraege
+# auf einem Rechner der Arbeitsgruppe starten. Die Seite bleibt oeffentlich,
+# weil sie fuer sich genommen nichts kann als rechnen im Browser.
+#
+# Passwortdatei anlegen:
+#   printf 'molbau:%s\n' "$(openssl passwd -apr1 'PASSWORT')" \
+#       > ~/molekuelbaukasten/.htpasswd
+#
+# deploy.sh setzt __HTPASSWD__ beim Hochladen ein. Realm bewusst rein ASCII.
+<Files "xtb.cgi">
+    AuthType Basic
+    AuthName "Rechendienst"
+    AuthUserFile __HTPASSWD__
+    Require valid-user
+</Files>
+
+# --- Zugangsschutz fuer die ganze Seite (normalerweise nicht noetig) ----------
 # Anders als der Analysis-Trainer spricht diese Seite keinen Endpunkt an und
 # verarbeitet keine Daten: alles laeuft im Browser, es geht nichts an den
 # Server zurueck. Ein Passwort ist deshalb nicht erforderlich.

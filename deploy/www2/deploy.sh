@@ -94,6 +94,7 @@ cp index.html            "$STAGE/"
 cp vendor/three.min.js   "$STAGE/vendor/"
 cp beispiele/*.xyz       "$STAGE/beispiele/"
 cp deploy/www2/.htaccess "$STAGE/"
+cp deploy/www2/xtb.cgi    "$STAGE/"
 
 say "Zu uebertragen:"
 ( cd "$STAGE" && find . -type f | sed 's|^\./|  |' | sort )
@@ -131,6 +132,8 @@ set -eu
 cd "$HOME/$WEB_DIR"
 find . -type d -exec chmod 755 {} +
 find . -type f -exec chmod 644 {} +
+# www2 verlangt fuer CGI 0555-0775, sonst antwortet Apache mit 403.
+[ -f xtb.cgi ] && chmod 755 xtb.cgi
 # Absoluten Pfad zur Passwortdatei einsetzen, falls der Schutz aktiviert wurde.
 sed -i "s|__HTPASSWD__|$HOME/$WEB_DIR/.htpasswd|" .htaccess
 [ -f .htpasswd ] && chmod 644 .htpasswd
@@ -175,6 +178,32 @@ else
     echo "  Ohne three.js bleibt die 3D-Flaeche leer." >&2
     exit 1
 fi
+
+# --- Gegenprobe: der SSH-Schluessel darf NICHT abrufbar sein ----------------
+# Das Home ist auf www2 die DocumentRoot - es gibt kein "ausserhalb des
+# Webbaums". Apache sperrt Punktdateien zwar von sich aus (nachgemessen: 403),
+# aber eine geaenderte Serverkonfiguration wuerde das still aufheben. Deshalb
+# bei jedem Hochladen nachmessen statt darauf zu vertrauen.
+say "Gegenprobe: SSH-Schluessel darf nicht ausgeliefert werden"
+for geheim in ".ssh/bra08_xtb" ".ssh/authorized_keys" "${WEB_DIR}/.htpasswd"; do
+    c="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' \
+         "https://${HOST}/${SITE:+${SITE}/}${geheim}" || echo 000)"
+    case "$c" in
+        403|404) printf '  %-30s %s  ok\n' "$geheim" "$c" ;;
+        *)       printf '  %-30s %s  ABRUFBAR - sofort pruefen!\n' "$geheim" "$c" >&2; exit 1 ;;
+    esac
+done
+
+# --- Rechendienst ----------------------------------------------------------
+cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"
+case "$cgicode" in
+    401) echo "  xtb.cgi: HTTP 401 - Passwortschutz aktiv, Apache antwortet." ;;
+    200) echo "  xtb.cgi: HTTP 200 - erreichbar, aber OHNE Passwortschutz." >&2
+         echo "  In .htaccess fehlt der <Files xtb.cgi>-Block oder .htpasswd." >&2 ;;
+    403) echo "  xtb.cgi: HTTP 403 - meist fehlendes Ausfuehrungsrecht." >&2 ;;
+    500) echo "  xtb.cgi: HTTP 500 - CGI defekt (Shebang? Zeilenenden?)." >&2 ;;
+    *)   echo "  xtb.cgi: HTTP $cgicode" ;;
+esac
 
 xyzcode="$(hole -o /dev/null -w '%{http_code}' "${URL}beispiele/wasser.xyz" || echo 000)"
 [ "$xyzcode" = 200 ] && echo "  beispiele/ ok." \
