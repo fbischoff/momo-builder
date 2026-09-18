@@ -95,9 +95,9 @@ ssh flbi@bra08.chemie.hu-berlin.de \
     'echo "command=\"/users/flbi/bin/xtb-dienst\",no-pty,no-port-forwarding,\
 no-agent-forwarding,no-X11-forwarding <SCHLUESSEL>" >> ~/.ssh/authorized_keys'
 
-# 3. Klassenpasswort fuer den Rechendienst
+# 3. Passwort fuer den Rechendienst
 ssh <konto>@www2.hu-berlin.de \
-    "printf 'molbau:%s\n' \"\$(openssl passwd -apr1 'PASSWORT')\" > ~/molekuelbaukasten/.htpasswd"
+    "printf 'PASSWORT' > ~/.molbau-passwort && chmod 600 ~/.molbau-passwort"
 ```
 
 Ohne www2 geht es auch: `python3 deploy/lokal/xtb-helfer.py` startet denselben
@@ -109,10 +109,11 @@ eintragen). Braucht einen eigenen SSH-Zugang zu bra08.
 | Massnahme | wogegen |
 |---|---|
 | **Erzwungenes Kommando** in `authorized_keys` | Der Schluessel auf dem Webserver kann auf bra08 **nichts** starten ausser diesem einen Skript. Wer www2 uebernimmt, bekommt keine Shell. |
-| **Basic Auth** nur auf `xtb.cgi` | Ohne Passwort waere das ein offener Rechenzugang unter HU-Namen. Die Seite selbst bleibt oeffentlich - sie kann fuer sich genommen nur im Browser rechnen. |
+| **Passwort, geprueft im CGI** | Ohne waere das ein offener Rechenzugang unter HU-Namen. Die Seite selbst bleibt oeffentlich - sie kann fuer sich genommen nur im Browser rechnen. Verglichen wird mit `hmac.compare_digest`; fehlt `~/.molbau-passwort`, wird alles abgewiesen. |
+| **kein `WWW-Authenticate`** | Mit Apache-Basic-Auth oeffnete der *Browser* auf diesen Header hin seinen eigenen Anmeldedialog, sobald die Seite den Dienst anfragte - ein Systemfenster ohne Zusammenhang zur Seite. Das CGI antwortet stattdessen 401 ohne den Header und mit einer Begruendung als JSON. `deploy.sh` misst nach, dass der Header wirklich fehlt. |
 | **Pruefung im Dienst, nicht im CGI** | Elementliste, Zahlenbereiche, Atomnummern, Auftragsart. Nutzereingaben beruehren nirgends eine Shell: xtb wird als Argumentliste gestartet, die Eingabedateien aus geprueften Zahlen gebaut. Nachgemessen: `"0; rm -rf /tmp/x"` als Koordinate wird abgewiesen. |
 | **Grenzen** | 100 Atome, 120 s, 60 Scanpunkte, 3 Plaetze mal 2 Threads, 2 MB je Anfrage. |
-| **Gegenprobe beim Deploy** | `deploy.sh` ruft `.ssh/bra08_xtb` und `.htpasswd` von aussen ab und bricht ab, wenn eine davon nicht mit 403/404 antwortet. Das Home **ist** auf www2 die DocumentRoot - Apache sperrt Punktdateien zwar von sich aus (nachgemessen), aber eine geaenderte Konfiguration wuerde das still aufheben. |
+| **Gegenprobe beim Deploy** | `deploy.sh` ruft `.ssh/bra08_xtb` und `.molbau-passwort` von aussen ab und bricht ab, wenn eine davon nicht mit 403/404 antwortet. Das Home **ist** auf www2 die DocumentRoot - Apache sperrt Punktdateien zwar von sich aus (nachgemessen), aber eine geaenderte Konfiguration wuerde das still aufheben. |
 
 ### Gleichzeitigkeit
 
