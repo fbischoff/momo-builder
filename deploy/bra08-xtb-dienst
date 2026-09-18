@@ -35,12 +35,9 @@ MAX_PUNKTE   = 60           # Scanpunkte
 # Ohne Schleuse startete jede Anfrage ihr eigenes xtb: bei sechzehn
 # gleichzeitigen Auftraegen waren das 64 Threads auf 6 Kernen und der
 # vierfache Zeitbedarf je Auftrag (nachgemessen).
-# xtbs eigener $scan laeuft nur mit vier Threads verlaesslich (nachgemessen:
-# bei 1, 2, 3 und 6 Threads lieferte er reihenweise zehnmal die Startgeometrie,
-# bei 4 in sieben von acht Laeufen das Richtige). Deshalb vier - und zwei
-# Plaetze, damit die sechs Kerne nicht zu stark ueberbucht werden.
-PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "2"))
-KERNE        = int(os.environ.get("MOLBAU_KERNE", "4"))
+# bra08 hat sechs Kerne. Drei Plaetze mal zwei Threads fuellen sie genau aus.
+PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "3"))
+KERNE        = int(os.environ.get("MOLBAU_KERNE", "2"))
 WARTEN_MAX   = 60           # Sekunden auf einen freien Platz
 SCHLEUSE     = os.path.expanduser("~/.cache/molbau-schleuse")
 
@@ -136,10 +133,24 @@ def zwaenge_pruefen(roh, natome):
     return raus
 
 
-# Kraft der Zwangsfeder. xtb haelt eine Bedingung nicht hart, sondern federnd;
-# je steifer, desto genauer wird der Sollwert getroffen - zu steif macht die
-# Optimierung zaeh. 5.0 trifft auf Bruchteile eines Grades.
-FEDER = 5.0
+# Kraft der Zwangsfeder. xtb haelt eine Bedingung nicht hart, sondern federnd,
+# und das ist der einzige heikle Parameter dieses ganzen Dienstes.
+#
+# Ist die Feder schwaecher als die Barriere, gegen die sie zieht, wandert das
+# Molekuel nach jedem Sollwertsprung wieder an seinen alten Platz zurueck - der
+# Scan liefert dann n-mal dieselbe Geometrie, ohne Fehler und mit Exit 0.
+# Nachgemessen am Ethen-Diederscan (je fuenf Laeufe, 1/2/4 Threads):
+#
+#   Feder 0.1   scheitert immer
+#   Feder 0.5   scheitert bei 1 und 2 Threads, gelingt bei 4   <- Kippkante
+#   Feder 1.0   gelingt durchweg
+#   Feder 5.0   gelingt durchweg, und der Sollwert wird getroffen
+#               (89.4 statt 84.0 Grad am Ende des Bereichs)
+#
+# Die scheinbare Abhaengigkeit von der Thread-Zahl bei 0.5 ist genau das:
+# scheinbar. Dort entscheidet numerisches Rauschen, auf welcher Seite der
+# Kippkante ein Lauf landet. Mit 5.0 ist die Frage gegenstandslos.
+FEDER = float(os.environ.get("MOLBAU_FEDER", "5.0"))
 
 
 def eingabe_bauen(zwaenge, ersatzwerte=None):
@@ -244,8 +255,8 @@ def rechnen(auftrag):
         def einmal(geometrie, eingabe, modus, frist):
             """Ein xtb-Aufruf. Liefert (energie, neue Geometrie oder None)."""
             open(os.path.join(d, "m.xyz"), "w").write(geometrie)
-            # --opt bzw. --grad direkt hinter die Datei: xtb wertet die
-            # Befehlszeile der Reihe nach aus.
+            # Die Reihenfolge der Schalter ist xtb gleichgueltig; sie steht
+            # so nur der Lesbarkeit halber.
             befehl = [XTB, "m.xyz", modus]
             if eingabe:
                 open(os.path.join(d, "in.inp"), "w").write(eingabe)
@@ -265,11 +276,13 @@ def rechnen(auftrag):
 
         if art == "scan":
             # xtb faehrt den Scan selbst ($scan-Block) - aber es wird
-            # nachgeprueft. Dieser Build liefert sporadisch n-mal die
-            # Startgeometrie: kein Fehler, Exit 0, im Protokoll steht sogar
-            # "RELAXED SCAN". Eine still falsche Kurve ist das Schlimmste, was
-            # ein Lehrwerkzeug ausgeben kann, also wird jedes Ergebnis daran
-            # gemessen, ob die gescannte Groesse sich ueberhaupt bewegt hat.
+            # nachgeprueft, ob die gescannte Groesse sich ueberhaupt bewegt hat.
+            # Ist die Zwangsfeder schwaecher als die Barriere, gegen die sie
+            # zieht, kommen n-mal dieselbe Geometrie heraus: kein Fehler,
+            # Exit 0, im Protokoll steht sogar "RELAXED SCAN". Mit FEDER = 5.0
+            # ist das bei den ueblichen Molekuelen kein Thema, bei starren
+            # Systemen kann es wieder auftreten - und eine still falsche Kurve
+            # ist das Schlimmste, was ein Lehrwerkzeug ausgeben kann.
             zname, zidx, _ = zwaenge[scan["nr"]]
 
             def scan_versuch():
@@ -286,16 +299,13 @@ def rechnen(auftrag):
                 return bilder, werte
 
             bilder, werte = scan_versuch()
-            bewegt = werte and (max(werte) - min(werte)) > 1e-3
-            if not bewegt:
-                # Einmal wiederholen - der Fehler tritt nicht bei jedem Lauf auf.
-                bilder, werte = scan_versuch()
-                bewegt = werte and (max(werte) - min(werte)) > 1e-3
-            if not bewegt:
+            if not werte or (max(werte) - min(werte)) <= 1e-3:
                 raise Fehler(
-                    "xtb hat den Scan nicht ausgefuehrt: alle %d Punkte liegen "
-                    "bei demselben Wert. Das kommt auf diesem Build vor; bitte "
-                    "noch einmal starten." % (len(werte) if werte else 0))
+                    "Der Scan ist nicht von der Stelle gekommen: alle %d Punkte "
+                    "liegen beim selben Wert. Die Zwangsfeder (%.1f) ist zu "
+                    "schwach fuer die Barriere, gegen die sie zieht - ein "
+                    "kleinerer Scanbereich oder eine steifere Feder hilft."
+                    % (len(werte) if werte else 0, FEDER))
 
             ergebnis["trajektorie"] = "".join(
                 "%d\n energy: %.12f   ist: %.6f\n%s\n"

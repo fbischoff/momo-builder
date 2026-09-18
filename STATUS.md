@@ -118,29 +118,47 @@ ohne Port 80 aus.
 **Noch nicht geprueft:** ob bra08:8443 von ausserhalb des HU-Netzes erreichbar
 ist. Gemessen wurde nur von 141.20.72.81, also von innen.
 
-### Der eingebaute $scan von xtb braucht Nachkontrolle
+### Die Zwangsfeder des $scan muss staerker sein als die Barriere
 
-xtb 6.7.1 faehrt den relaxed scan selbst - aber auf diesem Build nicht
-verlaesslich. Er liefert sporadisch n-mal die Startgeometrie: kein Fehler,
-Exit 0, im Protokoll steht sogar `RELAXED SCAN` und `scaning constraint 1`,
-und in `xtbscan.log` stehen zehn Bilder bei phi = 0.000 Grad mit identischer
-Energie. Nachgemessen, je acht Laeufe in frischen Verzeichnissen:
+xtb faehrt den relaxed scan selbst, und es haengt an genau einem Parameter:
+`force constant` im `$constrain`-Block. xtb haelt eine Bedingung nicht hart,
+sondern federnd. Ist die Feder schwaecher als die Barriere, gegen die sie
+zieht, wandert das Molekuel nach jedem Sollwertsprung an seinen alten Platz
+zurueck - der Scan liefert n-mal dieselbe Geometrie, ohne Fehler, mit Exit 0,
+und im Protokoll steht sogar `RELAXED SCAN` und `scaning constraint 1`.
 
-| OMP_NUM_THREADS | 1 | 2 | 3 | 4 | 6 |
+Nachgemessen am Ethen-Diederscan auf bra08 (xtb 6.7.1), je fuenf Laeufe in
+frischen Verzeichnissen:
+
+| force constant | 0.1 | 0.5 | 1.0 | 2.0 | 5.0 |
 |---|---|---|---|---|---|
-| Scan gelingt | 0/8 | 0/8 | 0/8 | **7/8** | 0/8 |
+| 1 Thread | 0/5 | 0/5 | 5/5 | 5/5 | 5/5 |
+| 2 Threads | 0/5 | 0/5 | 5/5 | 5/5 | 5/5 |
+| 4 Threads | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 |
 
-Eine Abhaengigkeit, die bei 3 und 6 versagt und bei 4 fast immer klappt, ist
-kein Rechenverhalten. Deshalb:
+**Die Thread-Zahl ist nicht die Ursache.** Bei 0.5 liegt der Lauf auf der
+Kippkante, und dort entscheidet numerisches Rauschen, auf welche Seite er
+faellt - das sah wie eine Abhaengigkeit von der Thread-Zahl aus und war keine.
+Eine fruehere Fassung dieses Abschnitts hat genau das behauptet; sie war
+falsch. Ab 1.0 gelingt der Scan bei jeder Thread-Zahl, und 5.0 trifft
+zusaetzlich den Sollwert (89.4 statt 84.0 Grad am Bereichsende).
 
-- **vier Threads** je Auftrag (daher zwei Plaetze statt drei - sonst waeren die
-  sechs Kerne zu stark ueberbucht)
-- **Nachkontrolle**: nach jedem Scan wird gemessen, ob die gescannte Groesse
-  sich ueberhaupt bewegt hat. Wenn nicht, wird einmal wiederholt; hilft das
-  nicht, gibt es eine Fehlermeldung statt einer flachen Linie. Eine still
-  falsche Kurve ist das Schlimmste, was ein Lehrwerkzeug ausgeben kann.
+Deshalb: `FEDER = 5.0`, **zwei Threads** je Auftrag und **drei Plaetze** -
+das fuellt bra08s sechs Kerne genau aus.
 
-Mit beidem: fuenf von fuenf Laeufen richtig, je 0.10 bis 0.15 s.
+Die **Nachkontrolle** bleibt: nach jedem Scan wird gemessen, ob die gescannte
+Groesse sich ueberhaupt bewegt hat; wenn nicht, gibt es eine Fehlermeldung
+statt einer flachen Linie, und die rät zu kleinerem Bereich oder steiferer
+Feder. Mit 5.0 tritt der Fall bei den ueblichen Molekuelen nicht auf, bei sehr
+starren Systemen kann er wiederkommen - und eine still falsche Kurve ist das
+Schlimmste, was ein Lehrwerkzeug ausgeben kann.
+
+Gemessen nach der Umstellung: fuenf von fuenf Laeufen ueber den Dienst
+richtig, je 0.1 bis 0.2 s.
+
+**Lokal nicht nachstellbar:** xtb 6.6.1 (macOS/arm64) schreibt ueberhaupt kein
+`xtbscan.log` - ein Fortran-Formatfehler in der Optimierer-Ausgabe. `--grad`
+laeuft dort normal. Scan-Fragen also immer auf bra08 pruefen.
 
 ### Grenzen
 
