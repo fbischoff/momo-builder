@@ -24,22 +24,18 @@ Options -Indexes
 Options +ExecCGI
 AddHandler cgi-script .cgi
 
-# Der Rechendienst bekommt ein Passwort, die Seite selbst nicht. Ohne Schutz
-# waere das ein offener Rechenzugang unter HU-Namen: jeder koennte Auftraege
-# auf einem Rechner der Arbeitsgruppe starten. Die Seite bleibt oeffentlich,
-# weil sie fuer sich genommen nichts kann als rechnen im Browser.
+# Das Passwort prueft xtb.cgi selbst, NICHT Apache. Grund: Apache beantwortet
+# eine fehlende Anmeldung mit "401 + WWW-Authenticate", und dieser Header laesst
+# den Browser seinen eigenen Anmeldedialog aufklappen - auch bei fetch aus der
+# Seite heraus. Der Nutzer saehe dann ein Systemfenster statt einer Meldung im
+# Baukasten. Das CGI antwortet stattdessen mit 401 ohne diesen Header und einer
+# Begruendung als JSON.
 #
-# Passwortdatei anlegen:
-#   printf 'molbau:%s\n' "$(openssl passwd -apr1 'PASSWORT')" \
-#       > ~/molekuelbaukasten/.htpasswd
+# Passwort setzen (Klartext, Rechte 600 - die Datei ist eine Punktdatei und
+# wird von Apache nicht ausgeliefert, nachgemessen: 403):
+#   printf 'PASSWORT' > ~/.molbau-passwort && chmod 600 ~/.molbau-passwort
 #
-# deploy.sh setzt __HTPASSWD__ beim Hochladen ein. Realm bewusst rein ASCII.
-<Files "xtb.cgi">
-    AuthType Basic
-    AuthName "Rechendienst"
-    AuthUserFile __HTPASSWD__
-    Require valid-user
-</Files>
+# Fehlt die Datei, weist der Dienst jede Anfrage ab.
 
 # --- Zugangsschutz fuer die ganze Seite (normalerweise nicht noetig) ----------
 # Anders als der Analysis-Trainer spricht diese Seite keinen Endpunkt an und

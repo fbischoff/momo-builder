@@ -185,7 +185,7 @@ fi
 # aber eine geaenderte Serverkonfiguration wuerde das still aufheben. Deshalb
 # bei jedem Hochladen nachmessen statt darauf zu vertrauen.
 say "Gegenprobe: SSH-Schluessel darf nicht ausgeliefert werden"
-for geheim in ".ssh/bra08_xtb" ".ssh/authorized_keys" "${WEB_DIR}/.htpasswd"; do
+for geheim in ".ssh/bra08_xtb" ".ssh/authorized_keys" ".molbau-passwort"; do
     c="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' \
          "https://${HOST}/${SITE:+${SITE}/}${geheim}" || echo 000)"
     case "$c" in
@@ -197,9 +197,15 @@ done
 # --- Rechendienst ----------------------------------------------------------
 cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"
 case "$cgicode" in
-    401) echo "  xtb.cgi: HTTP 401 - Passwortschutz aktiv, Apache antwortet." ;;
+    401) echo "  xtb.cgi: HTTP 401 - Dienst laeuft und verlangt das Passwort."
+         # Der Browser darf hier keinen Anmeldedialog bekommen.
+         if curl -sS -m 20 -i "${URL}xtb.cgi" | grep -qi "^www-authenticate:"; then
+             echo "  ACHTUNG: Apache schickt WWW-Authenticate - der Browser oeffnet" >&2
+             echo "  dann seinen eigenen Anmeldedialog. Den <Files>-Block mit" >&2
+             echo "  AuthType aus der .htaccess entfernen." >&2
+         fi ;;
     200) echo "  xtb.cgi: HTTP 200 - erreichbar, aber OHNE Passwortschutz." >&2
-         echo "  In .htaccess fehlt der <Files xtb.cgi>-Block oder .htpasswd." >&2 ;;
+         echo "  Auf dem Server fehlt ~/.molbau-passwort." >&2 ;;
     403) echo "  xtb.cgi: HTTP 403 - meist fehlendes Ausfuehrungsrecht." >&2 ;;
     500) echo "  xtb.cgi: HTTP 500 - CGI defekt (Shebang? Zeilenenden?)." >&2 ;;
     *)   echo "  xtb.cgi: HTTP $cgicode" ;;

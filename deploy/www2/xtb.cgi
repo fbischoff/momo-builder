@@ -14,13 +14,27 @@ ueber ein erzwungenes Kommando in authorized_keys angebunden ist: der
 Schluessel hier kann auf bra08 nichts anderes starten als genau jenes Skript.
 Selbst wer diesen Webspace uebernimmt, bekommt damit keine Shell auf bra08.
 
-Der Passwortschutz liegt in der .htaccess (Basic Auth), nicht hier - das
-prueft Apache, bevor das CGI ueberhaupt startet.
+Das Passwort prueft dieses Skript selbst und nicht Apache. Der Grund ist
+handfest: Apache beantwortet eine fehlende Anmeldung mit
+
+    401 + WWW-Authenticate: Basic realm="..."
+
+und dieser Header laesst den Browser seinen Anmeldedialog aufklappen - auch
+bei einer fetch-Anfrage aus der Seite heraus. Der Nutzer sieht dann ein
+Systemfenster statt einer Meldung im Baukasten und weiss nicht, was es von ihm
+will. Hier antworten wir stattdessen mit 401 *ohne* diesen Header und mit einer
+Begruendung als JSON, die die Seite anzeigen kann.
+
+Preis: bei falscher Anmeldung startet das CGI immerhin kurz. Es bricht aber ab,
+bevor es irgendetwas anfasst - kein ssh, keine Datei, kein Unterprozess.
 """
 
-import json, os, random, subprocess, sys, time
+import base64, hmac, json, os, random, subprocess, sys, time
 
 SCHLUESSEL  = os.path.expanduser("~/.ssh/bra08_xtb")
+# Punktdatei, damit Apache sie nicht ausliefert (nachgemessen: 403). Das Home
+# ist auf www2 die DocumentRoot, es gibt kein "ausserhalb des Webbaums".
+PASSWORTDATEI = os.path.expanduser("~/.molbau-passwort")
 ZIEL        = "flbi@bra08.chemie.hu-berlin.de"
 MAX_ANFRAGE = 2_000_000       # Byte
 # Drueben koennen 60 s Warten an der Schleuse und 120 s Rechnen zusammenkommen,
@@ -69,8 +83,48 @@ def antworten(obj, status="200 OK"):
     sys.stdout.write(text)
 
 
+def passwort_erwartet():
+    try:
+        with open(PASSWORTDATEI) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def angemeldet():
+    """True, wenn die Anfrage das richtige Passwort mitbringt.
+
+    Ohne Passwortdatei wird alles abgewiesen - lieber unbenutzbar als ein
+    offener Rechenzugang unter HU-Namen.
+    """
+    soll = passwort_erwartet()
+    if not soll:
+        return False
+    kopf = os.environ.get("HTTP_AUTHORIZATION", "")
+    if not kopf.lower().startswith("basic "):
+        return False
+    try:
+        roh = base64.b64decode(kopf.split(None, 1)[1]).decode("utf-8", "replace")
+    except Exception:
+        return False
+    ist = roh.split(":", 1)[1] if ":" in roh else ""
+    # compare_digest, damit die Laufzeit nichts ueber das Passwort verraet.
+    return hmac.compare_digest(ist, soll)
+
+
 def main():
     art = os.environ.get("REQUEST_METHOD", "GET").upper()
+
+    if not angemeldet():
+        # Bewusst OHNE WWW-Authenticate: sonst oeffnet der Browser seinen
+        # eigenen Anmeldedialog, und die Seite kann nichts dazu sagen.
+        antworten({"ok": False, "anmeldung": True,
+                   "fehler": ("Der Rechendienst ist noch nicht eingerichtet "
+                              "(auf dem Webserver fehlt ~/.molbau-passwort).")
+                             if passwort_erwartet() is None
+                             else "Passwort fehlt oder ist falsch."},
+                  "401 Unauthorized")
+        return
 
     # GET dient nur dazu, dass die Seite merkt, ob der Dienst ueberhaupt da ist.
     if art == "GET":

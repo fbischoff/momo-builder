@@ -3564,7 +3564,6 @@ function dienstRufen(auftrag) {
     return fetch(rechner.url, { method: "POST", headers: dienstKopf(),
                                 body: JSON.stringify(auftrag) })
         .then(function (r) {
-            if (r.status === 401) throw new Error("Passwort wurde abgelehnt.");
             return r.text().then(function (t) {
                 var j;
                 try { j = JSON.parse(t); }
@@ -3644,10 +3643,10 @@ function rechnerMelden(text, fehler) {
 
 function xtbPruefen() {
     if (!rechner.url) { rechnerMelden("Keine Adresse eingetragen.", true); return; }
+    if (!rechner.passwort) { rechnerMelden("Erst das Passwort eintragen.", true); return; }
     rechnerMelden("Verbindung wird geprueft ...");
     fetch(rechner.url, { headers: dienstKopf() })
         .then(function (r) {
-            if (r.status === 401) throw new Error("Passwort wurde abgelehnt.");
             return r.text().then(function (t) {
                 var j;
                 try { j = JSON.parse(t); }
@@ -4343,18 +4342,27 @@ an("rechnerArt", "change", function () {
         xtbAktiv() ? "Mit xTB optimieren" : "Optimieren";
     if (xtbAktiv()) {
         document.getElementById("abschnittRechner").open = true;
-        if (!rechner.bereit && rechner.url) xtbPruefen();
+        if (!rechner.bereit && rechner.url && rechner.passwort) xtbPruefen();
     }
-    rechnerMelden(rechner.bereit ? "Dienst erreichbar." : "Noch nicht geprueft.");
+    rechnerMelden(rechner.bereit ? "Dienst erreichbar."
+                : (xtbAktiv() && !rechner.passwort
+                   ? "Passwort eintragen, dann auf \u201eVerbindung pruefen\u201c."
+                   : "Noch nicht geprueft."));
 });
 an("xtbUrl", "input", function () {
     rechner.url = document.getElementById("xtbUrl").value.trim();
     rechner.bereit = false;
     rechnerMelden("Noch nicht geprueft.");
 });
+var passwortUhr = null;
 an("xtbPasswort", "input", function () {
     rechner.passwort = document.getElementById("xtbPasswort").value;
     rechner.bereit = false;
+    if (passwortUhr) clearTimeout(passwortUhr);
+    if (!rechner.passwort) { rechnerMelden("Passwort eintragen."); return; }
+    // Erst pruefen, wenn eine Sekunde nicht mehr getippt wurde - sonst laeuft
+    // je Tastendruck eine Anfrage.
+    passwortUhr = setTimeout(xtbPruefen, 1000);
 });
 an("btnXtbPruefen", "click", xtbPruefen);
 
