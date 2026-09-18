@@ -18,12 +18,45 @@ Der Passwortschutz liegt in der .htaccess (Basic Auth), nicht hier - das
 prueft Apache, bevor das CGI ueberhaupt startet.
 """
 
-import json, os, subprocess, sys
+import json, os, random, subprocess, sys, time
 
 SCHLUESSEL  = os.path.expanduser("~/.ssh/bra08_xtb")
 ZIEL        = "flbi@bra08.chemie.hu-berlin.de"
 MAX_ANFRAGE = 2_000_000       # Byte
-ZEITGRENZE  = 180             # Sekunden; der Dienst drueben deckelt bei 120
+# Drueben koennen 60 s Warten an der Schleuse und 120 s Rechnen zusammenkommen,
+# macht 180. Genau so lange zu warten hiesse, die Antwort im ungueltigsten
+# Moment abzuschneiden - also Reserve einplanen.
+ZEITGRENZE  = 210
+
+
+
+# sshd weist ab einer Handvoll gleichzeitiger Verbindungsaufbauten einen Teil
+# der Anfragen rundheraus ab (MaxStartups, voreingestellt 10:30:100). Das
+# passiert *vor* jeder Anmeldung, also kann keine Schleuse auf der Gegenseite
+# etwas daran aendern - nachgemessen fielen bei sechzehn gleichzeitigen
+# Auftraegen zwei so aus. Das Verwerfen ist zufaellig, ein zweiter Versuch
+# gelingt fast immer. Die Wartezeit bekommt einen Zufallsanteil, damit nicht
+# alle Abgewiesenen gleichzeitig wiederkommen.
+ABWEISUNG = ("kex_exchange_identification", "Connection reset by peer",
+             "Connection closed by", "Connection refused",
+             "Too many authentication failures")
+
+
+def ssh_mit_wiederholung(befehl, rumpf, zeitgrenze, versuche=3):
+    """Liefert (lauf, fehlertext). fehlertext ist None, wenn es geklappt hat."""
+    letzter = "unbekannt"
+    for n in range(versuche):
+        lauf = subprocess.run(befehl, input=rumpf, capture_output=True,
+                              text=True, timeout=zeitgrenze)
+        if lauf.returncode == 0 or lauf.stdout.strip():
+            return lauf, None
+        fehler = (lauf.stderr or "").strip()
+        letzter = fehler.splitlines()[-1] if fehler else "keine Antwort"
+        if not any(m in fehler for m in ABWEISUNG):
+            return lauf, letzter               # echter Fehler, nicht wiederholen
+        if n < versuche - 1:
+            time.sleep(0.3 * (n + 1) + random.random() * 0.4)
+    return lauf, letzter
 
 
 def antworten(obj, status="200 OK"):
@@ -72,8 +105,7 @@ def main():
               "-o", "ServerAliveInterval=15",
               ZIEL]
     try:
-        lauf = subprocess.run(befehl, input=rumpf, capture_output=True,
-                              text=True, timeout=ZEITGRENZE)
+        lauf, verbindungsfehler = ssh_mit_wiederholung(befehl, rumpf, ZEITGRENZE)
     except subprocess.TimeoutExpired:
         antworten({"ok": False, "fehler": "bra08 hat nicht rechtzeitig geantwortet"},
                   "504 Gateway Timeout")
@@ -83,12 +115,10 @@ def main():
                   "500 Internal Server Error")
         return
 
-    if lauf.returncode != 0 and not lauf.stdout.strip():
-        # Fehlertext von ssh durchreichen, aber gedeckelt - er kann Pfade enthalten.
-        grund = (lauf.stderr or "").strip().splitlines()
+    if verbindungsfehler:
         antworten({"ok": False,
-                   "fehler": "Verbindung zu bra08 gescheitert: " +
-                             (grund[-1][:200] if grund else "unbekannt")},
+                   "fehler": "bra08 war auch nach mehreren Versuchen nicht "
+                             "erreichbar (" + verbindungsfehler[:120] + ")"},
                   "502 Bad Gateway")
         return
 

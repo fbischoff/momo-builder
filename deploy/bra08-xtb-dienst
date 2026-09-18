@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Rechendienst fuer den Molekuelbaukasten.
+
+Nimmt einen Auftrag als JSON auf der Standardeingabe entgegen, rechnet ihn mit
+xtb und gibt das Ergebnis als JSON aus. Mehr kann er nicht - und genau das ist
+der Sinn: der SSH-Schluessel, der ihn aufruft, traegt in authorized_keys ein
+erzwungenes Kommando
+
+    command="/users/flbi/bin/xtb-dienst",no-pty,no-port-forwarding,...
+
+und kann damit ausschliesslich dieses Skript starten. Selbst wenn der
+Webserver, der den Schluessel haelt, uebernommen wird, ist auf bra08 nichts
+weiter erreichbar als ein xtb-Lauf.
+
+Alles, was von aussen kommt, wird geprueft, bevor es eine Datei beruehrt.
+Nirgends laeuft Nutzereingabe durch eine Shell: xtb wird als Argumentliste
+gestartet, die Eingabedateien werden aus geprueften Zahlen zusammengesetzt.
+"""
+
+import fcntl, json, math, os, re, shutil, subprocess, sys, tempfile, time
+
+XTB      = "/apps/xTB/6.7.1/bin/xtb"
+XTBPATH  = "/apps/xTB/6.7.1/share/xtb"
+MAX_ATOME    = 100          # darueber wird es fuer einen Webdienst zu teuer
+MAX_SEKUNDEN = 120          # harte Wanduhr-Grenze je Auftrag
+MAX_PUNKTE   = 60           # Scanpunkte
+
+# bra08 hat sechs Kerne. Drei Plaetze mal zwei Threads fuellen sie genau aus.
+# Ohne Schleuse startete jede Anfrage ihr eigenes xtb: bei sechzehn
+# gleichzeitigen Auftraegen waren das 64 Threads auf 6 Kernen und der
+# vierfache Zeitbedarf je Auftrag (nachgemessen).
+PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "3"))
+KERNE        = int(os.environ.get("MOLBAU_KERNE", "2"))
+WARTEN_MAX   = 60           # Sekunden auf einen freien Platz
+SCHLEUSE     = os.path.expanduser("~/.cache/molbau-schleuse")
+
+ELEMENTE = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
+Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb
+Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt
+Au Hg Tl Pb Bi Po At Rn""".split())
+
+TYPEN = {"abstand": ("distance", 2), "winkel": ("angle", 3), "dieder": ("dihedral", 4)}
+
+
+class Fehler(Exception):
+    pass
+
+
+def platz_belegen():
+    """Einen von PLAETZE Plaetzen belegen, notfalls darauf warten.
+
+    Die Sperre haengt an einer offenen Datei: endet der Prozess - auch
+    unsanft - gibt das Betriebssystem sie von selbst wieder frei. Ein
+    Zaehler in einer Datei koennte dagegen haengenbleiben.
+
+    Gewartet wird statt sofort abgewiesen: die Auftraege dauern Bruchteile
+    von Sekunden, ein kurzer Stau loest sich schneller auf, als ein Nutzer
+    einen zweiten Versuch tippen koennte.
+    """
+    os.makedirs(SCHLEUSE, exist_ok=True)
+    frist = time.time() + WARTEN_MAX
+    while True:
+        for i in range(PLAETZE):
+            f = open(os.path.join(SCHLEUSE, "platz%d" % i), "a+")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                f.close()
+        if time.time() >= frist:
+            raise Fehler("Der Rechner ist ausgelastet (%d Plaetze belegt). "
+                         "Bitte gleich noch einmal versuchen." % PLAETZE)
+        time.sleep(0.25)
+
+
+def zahl(wert, name, klein=-1e4, gross=1e4):
+    try:
+        f = float(wert)
+    except (TypeError, ValueError):
+        raise Fehler("%s ist keine Zahl" % name)
+    if not math.isfinite(f) or not (klein <= f <= gross):
+        raise Fehler("%s liegt ausserhalb des erlaubten Bereichs" % name)
+    return f
+
+
+def atome_pruefen(roh):
+    """Erwartet [[Symbol, x, y, z], ...] und gibt geprueftes XYZ zurueck."""
+    if not isinstance(roh, list) or not roh:
+        raise Fehler("keine Atome uebergeben")
+    if len(roh) > MAX_ATOME:
+        raise Fehler("hoechstens %d Atome" % MAX_ATOME)
+    zeilen = []
+    for n, a in enumerate(roh):
+        if not isinstance(a, list) or len(a) != 4:
+            raise Fehler("Atom %d hat nicht die Form [Symbol, x, y, z]" % (n + 1))
+        sym = str(a[0]).strip().capitalize()
+        if sym not in ELEMENTE:
+            raise Fehler("unbekanntes Element in Atom %d" % (n + 1))
+        x, y, z = (zahl(a[i + 1], "Koordinate", -500, 500) for i in range(3))
+        zeilen.append("%-3s %16.10f %16.10f %16.10f" % (sym, x, y, z))
+    return "%d\n\n%s\n" % (len(zeilen), "\n".join(zeilen))
+
+
+def zwaenge_pruefen(roh, natome):
+    if roh is None:
+        return []
+    if not isinstance(roh, list) or len(roh) > 10:
+        raise Fehler("hoechstens 10 Zwangsbedingungen")
+    raus = []
+    for z in roh:
+        typ = str(z.get("typ", ""))
+        if typ not in TYPEN:
+            raise Fehler("unbekannter Bedingungstyp")
+        name, zahl_atome = TYPEN[typ]
+        idx = z.get("atome")
+        if not isinstance(idx, list) or len(idx) != zahl_atome:
+            raise Fehler("%s braucht %d Atome" % (typ, zahl_atome))
+        nummern = []
+        for i in idx:
+            if not isinstance(i, int) or not (1 <= i <= natome):
+                raise Fehler("Atomnummer ausserhalb des Molekuels")
+            nummern.append(i)
+        if len(set(nummern)) != len(nummern):
+            raise Fehler("dieselbe Atomnummer mehrfach in einer Bedingung")
+        raus.append((name, nummern, zahl(z.get("wert"), "Sollwert", -1e3, 1e3)))
+    return raus
+
+
+def eingabe_bauen(zwaenge, scan):
+    if not zwaenge:
+        return None
+    zeilen = ["$constrain", "  force constant=0.5"]
+    for name, idx, wert in zwaenge:
+        zeilen.append("  %s: %s, %.6f" % (name, ",".join(str(i) for i in idx), wert))
+    zeilen.append("$end")
+    if scan:
+        nr = scan["nr"]
+        zeilen += ["$scan",
+                   "  %d: %.6f, %.6f, %d" % (nr + 1, scan["von"], scan["bis"], scan["punkte"]),
+                   "$end"]
+    return "\n".join(zeilen) + "\n"
+
+
+def wbo_lesen(pfad):
+    """Wiberg-Bindungsordnungen - xtb sagt damit selbst, was gebunden ist."""
+    raus = []
+    try:
+        for zeile in open(pfad):
+            t = zeile.split()
+            if len(t) >= 3:
+                raus.append([int(t[0]), int(t[1]), round(float(t[2]), 4)])
+    except OSError:
+        pass
+    return raus
+
+
+def rechnen(auftrag):
+    art = str(auftrag.get("auftrag", "sp"))
+    if art not in ("sp", "opt", "scan"):
+        raise Fehler("unbekannte Auftragsart")
+
+    xyz = atome_pruefen(auftrag.get("atome"))
+    natome = int(xyz.split("\n", 1)[0])
+    ladung = int(zahl(auftrag.get("ladung", 0), "Ladung", -10, 10))
+    uhf = int(zahl(auftrag.get("uhf", 0), "ungepaarte Elektronen", 0, 10))
+    zwaenge = zwaenge_pruefen(auftrag.get("zwaenge"), natome)
+
+    scan = None
+    if art == "scan":
+        s = auftrag.get("scan") or {}
+        nr = s.get("nr", 0)
+        if not isinstance(nr, int) or not (0 <= nr < len(zwaenge)):
+            raise Fehler("Scan verweist auf keine vorhandene Bedingung")
+        punkte = int(zahl(s.get("punkte", 10), "Punktzahl", 2, MAX_PUNKTE))
+        scan = {"nr": nr, "punkte": punkte,
+                "von": zahl(s.get("von"), "Scananfang", -1e3, 1e3),
+                "bis": zahl(s.get("bis"), "Scanende", -1e3, 1e3)}
+
+    t_warte = time.time()
+    platz = platz_belegen()
+    gewartet = time.time() - t_warte
+    d = tempfile.mkdtemp(prefix="molbau-")
+    try:
+        open(os.path.join(d, "m.xyz"), "w").write(xyz)
+        befehl = [XTB, "m.xyz", "--gfn", "2", "--chrg", str(ladung), "--uhf", str(uhf)]
+        eingabe = eingabe_bauen(zwaenge, scan)
+        if eingabe:
+            open(os.path.join(d, "in.inp"), "w").write(eingabe)
+            befehl += ["--input", "in.inp"]
+        befehl += ["--grad"] if art == "sp" else ["--opt"]
+
+        umgebung = dict(os.environ, XTBPATH=XTBPATH, OMP_NUM_THREADS=str(KERNE),
+                        MKL_NUM_THREADS=str(KERNE), OMP_STACKSIZE="1G")
+        t0 = time.time()
+        lauf = subprocess.run(befehl, cwd=d, env=umgebung, capture_output=True,
+                              text=True, timeout=MAX_SEKUNDEN)
+        dauer = time.time() - t0
+
+        energien = re.findall(r"TOTAL ENERGY\s+(-?\d+\.\d+)", lauf.stdout)
+        if lauf.returncode != 0 and not energien:
+            zeilen = [z for z in lauf.stdout.splitlines() if z.strip()][-8:]
+            raise Fehler("xtb ist gescheitert: " + " | ".join(zeilen)[-400:])
+
+        ergebnis = {"ok": True, "art": art, "sekunden": round(dauer, 2),
+                    "wartezeit": round(gewartet, 2),
+                    "energie": float(energien[-1]) if energien else None,
+                    "bindungsordnungen": wbo_lesen(os.path.join(d, "wbo"))}
+
+        def lies(name):
+            p = os.path.join(d, name)
+            return open(p).read() if os.path.exists(p) else None
+
+        if art == "scan":
+            ergebnis["trajektorie"] = lies("xtbscan.log")
+        if art in ("opt", "scan"):
+            ergebnis["geometrie"] = lies("xtbopt.xyz")
+        return ergebnis
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        platz.close()          # gibt die Sperre frei
+
+
+def main():
+    try:
+        roh = sys.stdin.read(4_000_000)      # Deckel gegen aufgeblasene Anfragen
+        auftrag = json.loads(roh or "{}")
+        if not isinstance(auftrag, dict):
+            raise Fehler("Auftrag muss ein JSON-Objekt sein")
+        antwort = rechnen(auftrag)
+    except Fehler as e:
+        antwort = {"ok": False, "fehler": str(e)}
+    except subprocess.TimeoutExpired:
+        antwort = {"ok": False, "fehler": "Zeitgrenze von %d s ueberschritten" % MAX_SEKUNDEN}
+    except Exception as e:                    # nie einen Backtrace nach aussen geben
+        antwort = {"ok": False, "fehler": "interner Fehler: %s" % type(e).__name__}
+    sys.stdout.write(json.dumps(antwort))
+
+
+if __name__ == "__main__":
+    main()

@@ -111,8 +111,41 @@ eintragen). Braucht einen eigenen SSH-Zugang zu bra08.
 | **Erzwungenes Kommando** in `authorized_keys` | Der Schluessel auf dem Webserver kann auf bra08 **nichts** starten ausser diesem einen Skript. Wer www2 uebernimmt, bekommt keine Shell. |
 | **Basic Auth** nur auf `xtb.cgi` | Ohne Passwort waere das ein offener Rechenzugang unter HU-Namen. Die Seite selbst bleibt oeffentlich - sie kann fuer sich genommen nur im Browser rechnen. |
 | **Pruefung im Dienst, nicht im CGI** | Elementliste, Zahlenbereiche, Atomnummern, Auftragsart. Nutzereingaben beruehren nirgends eine Shell: xtb wird als Argumentliste gestartet, die Eingabedateien aus geprueften Zahlen gebaut. Nachgemessen: `"0; rm -rf /tmp/x"` als Koordinate wird abgewiesen. |
-| **Grenzen** | 100 Atome, 120 s, 60 Scanpunkte, 4 Kerne, 2 MB je Anfrage. |
+| **Grenzen** | 100 Atome, 120 s, 60 Scanpunkte, 3 Plaetze mal 2 Threads, 2 MB je Anfrage. |
 | **Gegenprobe beim Deploy** | `deploy.sh` ruft `.ssh/bra08_xtb` und `.htpasswd` von aussen ab und bricht ab, wenn eine davon nicht mit 403/404 antwortet. Das Home **ist** auf www2 die DocumentRoot - Apache sperrt Punktdateien zwar von sich aus (nachgemessen), aber eine geaenderte Konfiguration wuerde das still aufheben. |
+
+### Gleichzeitigkeit
+
+Gemessen mit echten Auftraegen, sechzehn auf einmal:
+
+| | xtb-Zeit je Auftrag | Ausfaelle |
+|---|---|---|
+| ohne Begrenzung | 0.5 bis 1.2 s | 1 von 16 |
+| **mit Schleuse und Wiederholung** | **0.05 bis 0.16 s** | **keine** |
+
+Drei Dinge halten das zusammen:
+
+- **Schleuse im Dienst** (`~/bin/xtb-dienst` auf bra08): drei Plaetze, per
+  `flock` auf Dateien - endet ein Prozess unsanft, gibt das Betriebssystem die
+  Sperre von selbst frei. Wer keinen Platz bekommt, wartet bis zu 60 s, statt
+  sofort abgewiesen zu werden; die Auftraege dauern Bruchteile von Sekunden,
+  ein Stau loest sich schneller auf, als jemand einen zweiten Versuch tippt.
+- **Zwei Threads je Auftrag** statt vier. Drei Plaetze mal zwei Threads fuellen
+  die sechs Kerne von bra08 genau aus. Ohne das waren es bei sechzehn
+  Auftraegen 64 Threads auf 6 Kernen und der vierfache Zeitbedarf.
+- **Wiederholung bei abgewiesener Verbindung.** sshd verwirft ab einer Handvoll
+  gleichzeitiger Verbindungsaufbauten einen Teil rundheraus (`MaxStartups`,
+  voreingestellt `10:30:100`). Das geschieht *vor* jeder Anmeldung, dagegen
+  kann keine Schleuse etwas. Das Verwerfen ist zufaellig - mit drei Versuchen
+  und zufaellig gestreuter Pause kamen alle sechzehn durch (fuenf brauchten
+  einen zweiten Anlauf).
+
+Ein einzelner Nutzer kann ohnehin nichts ueberlappen: waehrend ein Auftrag
+laeuft, sind "Optimieren" und "Scan starten" gesperrt.
+
+SLURM waere die andere Moeglichkeit (`sbatch` ist auf bra08 da), lohnt sich
+aber nicht: die Warteschlange kostet mehr Latenz, als ein ganzer Auftrag heute
+dauert.
 
 ### Grenzen
 

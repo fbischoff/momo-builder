@@ -14,12 +14,48 @@ Wozu das gut ist: damit laeuft der Baukasten samt xtb auch per Doppelklick,
 ohne www2 - und man sieht beim Entwickeln sofort, woran es haengt.
 """
 
-import http.server, json, os, socketserver, subprocess, sys
+import http.server, json, os, random, socketserver, subprocess, sys, threading, time
 
 ZIEL       = os.environ.get("MOLBAU_ZIEL", "flbi@bra08.chemie.hu-berlin.de")
 DIENST     = os.environ.get("MOLBAU_DIENST", "~/bin/xtb-dienst")
 PORT       = int(os.environ.get("MOLBAU_PORT", "8738"))
-ZEITGRENZE = 180
+ZEITGRENZE = 210    # 60 s Warten + 120 s Rechnen drueben, plus Reserve
+
+# Anfragen nebenlaeufig annehmen ist richtig, sie alle gleichzeitig nach bra08
+# weiterzureichen nicht: sshd weist ab einer Handvoll gleichzeitiger
+# Verbindungsaufbauten einen Teil rundheraus ab. Drei gleichzeitige Aufbauten
+# entsprechen den drei Plaetzen der Schleuse drueben.
+SSH_GLEICHZEITIG = threading.BoundedSemaphore(3)
+
+
+
+# sshd weist ab einer Handvoll gleichzeitiger Verbindungsaufbauten einen Teil
+# der Anfragen rundheraus ab (MaxStartups, voreingestellt 10:30:100). Das
+# passiert *vor* jeder Anmeldung, also kann keine Schleuse auf der Gegenseite
+# etwas daran aendern - nachgemessen fielen bei sechzehn gleichzeitigen
+# Auftraegen zwei so aus. Das Verwerfen ist zufaellig, ein zweiter Versuch
+# gelingt fast immer. Die Wartezeit bekommt einen Zufallsanteil, damit nicht
+# alle Abgewiesenen gleichzeitig wiederkommen.
+ABWEISUNG = ("kex_exchange_identification", "Connection reset by peer",
+             "Connection closed by", "Connection refused",
+             "Too many authentication failures")
+
+
+def ssh_mit_wiederholung(befehl, rumpf, zeitgrenze, versuche=3):
+    """Liefert (lauf, fehlertext). fehlertext ist None, wenn es geklappt hat."""
+    letzter = "unbekannt"
+    for n in range(versuche):
+        lauf = subprocess.run(befehl, input=rumpf, capture_output=True,
+                              text=True, timeout=zeitgrenze)
+        if lauf.returncode == 0 or lauf.stdout.strip():
+            return lauf, None
+        fehler = (lauf.stderr or "").strip()
+        letzter = fehler.splitlines()[-1] if fehler else "keine Antwort"
+        if not any(m in fehler for m in ABWEISUNG):
+            return lauf, letzter               # echter Fehler, nicht wiederholen
+        if n < versuche - 1:
+            time.sleep(0.3 * (n + 1) + random.random() * 0.4)
+    return lauf, letzter
 
 
 class Helfer(http.server.BaseHTTPRequestHandler):
@@ -54,12 +90,16 @@ class Helfer(http.server.BaseHTTPRequestHandler):
         rumpf = self.rfile.read(n).decode("utf-8", "replace")
         befehl = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ZIEL, DIENST]
         try:
-            lauf = subprocess.run(befehl, input=rumpf, capture_output=True,
-                                  text=True, timeout=ZEITGRENZE)
+            with SSH_GLEICHZEITIG:
+                lauf, verbindungsfehler = ssh_mit_wiederholung(befehl, rumpf, ZEITGRENZE)
         except subprocess.TimeoutExpired:
             self._senden({"ok": False, "fehler": "bra08 antwortet nicht"}, 504); return
         except OSError as e:
             self._senden({"ok": False, "fehler": "ssh liess sich nicht starten: %s" % e}, 500); return
+        if verbindungsfehler:
+            self._senden({"ok": False, "fehler": "bra08 nach mehreren Versuchen "
+                          "nicht erreichbar (" + verbindungsfehler[:120] + ")"}, 502)
+            return
         try:
             self._senden(json.loads(lauf.stdout))
         except ValueError:
@@ -71,10 +111,23 @@ class Helfer(http.server.BaseHTTPRequestHandler):
         sys.stderr.write("  %s\n" % (form % args))
 
 
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    """Nebenlaeufig, aber nicht als Lastverteiler gemeint.
+
+    Einthreadig ging es nicht: schon eine Statusabfrage der Seite blieb hinter
+    einem laufenden Auftrag stehen, und bei mehreren gleichzeitigen Anfragen
+    lief der Annahmepuffer ueber - curl bekam schlicht "connection refused".
+    Begrenzt wird die Last drueben auf bra08 von der Schleuse im Dienst; hier
+    geht es nur darum, Anfragen ueberhaupt anzunehmen.
+    """
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 if __name__ == "__main__":
-    socketserver.TCPServer.allow_reuse_address = True
     print("Rechenhelfer auf http://127.0.0.1:%d/  ->  %s" % (PORT, ZIEL))
     print("Im Baukasten unter 'Rechner' als Dienst eintragen. Abbruch mit Strg+C.")
-    with socketserver.TCPServer(("127.0.0.1", PORT), Helfer) as s:
+    with Server(("127.0.0.1", PORT), Helfer) as s:
         try: s.serve_forever()
         except KeyboardInterrupt: print("\nbeendet")
