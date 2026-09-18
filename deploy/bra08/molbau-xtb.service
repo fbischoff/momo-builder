@@ -1,0 +1,26 @@
+# Dauerbetrieb als Benutzerdienst auf bra08 - kein root noetig.
+#
+#   mkdir -p ~/.config/systemd/user
+#   cp molbau-xtb.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now molbau-xtb
+#
+# Damit er auch ohne angemeldete Sitzung laeuft, muss einmal
+#   loginctl enable-linger flbi
+# gesetzt sein - das braucht unter Umstaenden die Administration.
+
+[Unit]
+Description=Molekuelbaukasten - GFN2-xTB Rechendienst
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/molbau/xtb-server.py --port 8443
+WorkingDirectory=%h/molbau
+Restart=on-failure
+RestartSec=5
+# Der Dienst steht offen im Netz; alles, was er nicht braucht, bleibt zu.
+PrivateTmp=false
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -62,98 +62,89 @@ Der Anlass war ein Ethen-Scan ueber den Diederwinkel: die C=C muss sich beim
 Verdrillen verlaengern, weil die pi-Bindung bricht. Im Kraftfeld ist die
 Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
 
-| C=C ueber 0 bis 84 Grad | |
+| C=C beim Verdrillen auf 90 Grad | |
 |---|---|
 | Kraftfeld | +0.0002 A |
-| GFN2-xTB | **+0.0214 A** |
+| GFN2-xTB | **+0.0233 A** (1.3162 -> 1.3395) |
 
 ```
-Browser --https--> www2 (xtb.cgi) --ssh--> bra08 (~/bin/xtb-dienst) --> xtb
+Browser --https--> bra08:8443 (xtb-server.py) --> xtb
 ```
 
-Der Browser kann kein SSH, also vermittelt ein CGI. Dass es auf **www2** sitzt
-und nicht auf bra08, hat einen handfesten Grund: gleiche Herkunft wie die Seite.
-Damit entfaellt CORS, und vor allem entfaellt Mixed Content - eine https-Seite
-darf kein http laden, und bra08 hat kein Zertifikat.
+**Der Browser spricht direkt mit bra08.** Kein Umweg ueber www2, keine
+SSH-Schicht, kein Schluessel auf einem fremden Server.
 
-**Nicht ein Gradient je Schritt, sondern der ganze Auftrag.** Ein SSH-Aufruf
-kostet rund eine Sekunde, die Rechnung selbst Millisekunden (gemessen: 16 ms
-fuer Ethen). Pro Schritt zu fragen hiesse 100 s fuer eine Optimierung. xtb kann
-relaxed scans selbst, also wandert der komplette Auftrag hinueber - zehn Punkte
-in unter zwei Sekunden. Das Ergebnis (`xtbscan.log`) ist ein Mehrbild-XYZ mit
-Energien und faellt ohne Umweg in Kurve, Tabelle und die anklickbaren Punkte.
+### Warum nicht ueber www2
 
-### Einrichten
+Der erste Entwurf fuehrte ueber ein CGI auf www2, das per SSH nach bra08
+weiterreicht. Das ist gescheitert, und zwar an einer Tatsache, die erst die
+Fehlermeldung des CGI zutage foerderte:
+
+> Das CGI laeuft als **'webserv'** … `.molbau-passwort` (da, aber nicht lesbar)
+
+**Auf www2 gibt es kein cgiwrap.** Das CGI laeuft als Webserver-Benutzer, nicht
+unter dem eigenen Konto. Eine 600-Datei des Kontos ist fuer es unlesbar - egal
+wo sie liegt. Und alles, was es lesen *koennte*, koennen auch die CGIs anderer
+Einrichtungen auf demselben Server lesen. Ein privater SSH-Schluessel dort ist
+fuer fremde Webseiten greifbar; `ssh` verweigert ausserdem den Dienst bei einem
+gruppenlesbaren Schluessel (nachgemessen: mit 600 meldet er sich an, mit 640
+"Permissions are too open"). `deploy/www2/xtb.cgi` bleibt im Repository, falls
+dort je cgiwrap eingerichtet wird - benutzbar ist es derzeit nicht.
+
+### Einrichten auf bra08
 
 ```bash
-# 1. Schluessel auf www2 erzeugen
-ssh <konto>@www2.hu-berlin.de \
-    "ssh-keygen -t ed25519 -N '' -f ~/.ssh/bra08_xtb -C molbau-xtb && cat ~/.ssh/bra08_xtb.pub"
-
-# 2. auf bra08 eintragen - MIT erzwungenem Kommando
-ssh flbi@bra08.chemie.hu-berlin.de \
-    'echo "command=\"/users/flbi/bin/xtb-dienst\",no-pty,no-port-forwarding,\
-no-agent-forwarding,no-X11-forwarding <SCHLUESSEL>" >> ~/.ssh/authorized_keys'
-
-# 3. Passwort fuer den Rechendienst - wird abgefragt, nicht hingeschrieben:
-#    so landet es weder in der Befehlsgeschichte noch in dieser Datei.
-ssh <konto>@www2.hu-berlin.de \
-    'read -s -p "Passwort: " P && printf "%s" "$P" > ~/.molbau-passwort \
-     && chmod 600 ~/.molbau-passwort && echo " gesetzt"' 
+scp deploy/bra08/*.py flbi@bra08.chemie.hu-berlin.de:~/molbau/
+ssh flbi@bra08.chemie.hu-berlin.de
+  cd ~/molbau
+  openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 825 -nodes \
+      -subj "/CN=bra08.chemie.hu-berlin.de" \
+      -addext "subjectAltName=DNS:bra08.chemie.hu-berlin.de"
+  chmod 600 key.pem
+  read -s -p "Passwort: " P && printf "%s" "$P" > ~/.molbau-passwort && chmod 600 ~/.molbau-passwort
+  python3 xtb-server.py --port 8443
 ```
 
-Ohne www2 geht es auch: `python3 deploy/lokal/xtb-helfer.py` startet denselben
-Dienst auf dem eigenen Rechner (Adresse `http://127.0.0.1:8738/` im Baukasten
-eintragen). Braucht einen eigenen SSH-Zugang zu bra08.
+Dauerbetrieb ueber `deploy/bra08/molbau-xtb.service` (systemd als Benutzer,
+kein root noetig).
 
-### Was den Zugang absichert
+**Zum Zertifikat:** das selbst ausgestellte genuegt zum Ausprobieren, muss aber
+einmal je Browser von Hand bestaetigt werden (die Adresse aufrufen, Warnung
+wegklicken). Fuer den Kursbetrieb gehoert dort ein Zertifikat der DFN-PKI hin -
+dann vertrauen die Browser von sich aus. Port 443 ist ohne root nicht bindbar,
+deshalb 8443. certbot ist auf bra08 nicht vorhanden, und Let's Encrypt scheidet
+ohne Port 80 aus.
 
-| Massnahme | wogegen |
-|---|---|
-| **Erzwungenes Kommando** in `authorized_keys` | Der Schluessel auf dem Webserver kann auf bra08 **nichts** starten ausser diesem einen Skript. Wer www2 uebernimmt, bekommt keine Shell. |
-| **Passwort, geprueft im CGI** | Ohne waere das ein offener Rechenzugang unter HU-Namen. Die Seite selbst bleibt oeffentlich - sie kann fuer sich genommen nur im Browser rechnen. Verglichen wird mit `hmac.compare_digest`; fehlt `~/.molbau-passwort`, wird alles abgewiesen. |
-| **kein `WWW-Authenticate`** | Mit Apache-Basic-Auth oeffnete der *Browser* auf diesen Header hin seinen eigenen Anmeldedialog, sobald die Seite den Dienst anfragte - ein Systemfenster ohne Zusammenhang zur Seite. Das CGI antwortet stattdessen 401 ohne den Header und mit einer Begruendung als JSON. `deploy.sh` misst nach, dass der Header wirklich fehlt. |
-| **Pruefung im Dienst, nicht im CGI** | Elementliste, Zahlenbereiche, Atomnummern, Auftragsart. Nutzereingaben beruehren nirgends eine Shell: xtb wird als Argumentliste gestartet, die Eingabedateien aus geprueften Zahlen gebaut. Nachgemessen: `"0; rm -rf /tmp/x"` als Koordinate wird abgewiesen. |
-| **Grenzen** | 100 Atome, 120 s, 60 Scanpunkte, 3 Plaetze mal 2 Threads, 2 MB je Anfrage. |
-| **Suchpfade in der Fehlermeldung** | Findet das CGI Passwortdatei oder Schluessel nicht, nennt es die Stellen, an denen es nachgesehen hat. Ohne das raet man, ob die Datei fehlt oder das CGI nur woanders sucht - genau daran ist die Einrichtung einmal haengengeblieben. |
-| **Gegenprobe beim Deploy** | `deploy.sh` ruft `.ssh/bra08_xtb` und `.molbau-passwort` von aussen ab und bricht ab, wenn eine davon nicht mit 403/404 antwortet. Das Home **ist** auf www2 die DocumentRoot - Apache sperrt Punktdateien zwar von sich aus (nachgemessen), aber eine geaenderte Konfiguration wuerde das still aufheben. |
+**Noch nicht geprueft:** ob bra08:8443 von ausserhalb des HU-Netzes erreichbar
+ist. Gemessen wurde nur von 141.20.72.81, also von innen.
 
-### Gleichzeitigkeit
+### Der eingebaute $scan von xtb braucht Nachkontrolle
 
-Gemessen mit echten Auftraegen, sechzehn auf einmal:
+xtb 6.7.1 faehrt den relaxed scan selbst - aber auf diesem Build nicht
+verlaesslich. Er liefert sporadisch n-mal die Startgeometrie: kein Fehler,
+Exit 0, im Protokoll steht sogar `RELAXED SCAN` und `scaning constraint 1`,
+und in `xtbscan.log` stehen zehn Bilder bei phi = 0.000 Grad mit identischer
+Energie. Nachgemessen, je acht Laeufe in frischen Verzeichnissen:
 
-| | xtb-Zeit je Auftrag | Ausfaelle |
-|---|---|---|
-| ohne Begrenzung | 0.5 bis 1.2 s | 1 von 16 |
-| **mit Schleuse und Wiederholung** | **0.05 bis 0.16 s** | **keine** |
+| OMP_NUM_THREADS | 1 | 2 | 3 | 4 | 6 |
+|---|---|---|---|---|---|
+| Scan gelingt | 0/8 | 0/8 | 0/8 | **7/8** | 0/8 |
 
-Drei Dinge halten das zusammen:
+Eine Abhaengigkeit, die bei 3 und 6 versagt und bei 4 fast immer klappt, ist
+kein Rechenverhalten. Deshalb:
 
-- **Schleuse im Dienst** (`~/bin/xtb-dienst` auf bra08): drei Plaetze, per
-  `flock` auf Dateien - endet ein Prozess unsanft, gibt das Betriebssystem die
-  Sperre von selbst frei. Wer keinen Platz bekommt, wartet bis zu 60 s, statt
-  sofort abgewiesen zu werden; die Auftraege dauern Bruchteile von Sekunden,
-  ein Stau loest sich schneller auf, als jemand einen zweiten Versuch tippt.
-- **Zwei Threads je Auftrag** statt vier. Drei Plaetze mal zwei Threads fuellen
-  die sechs Kerne von bra08 genau aus. Ohne das waren es bei sechzehn
-  Auftraegen 64 Threads auf 6 Kernen und der vierfache Zeitbedarf.
-- **Wiederholung bei abgewiesener Verbindung.** sshd verwirft ab einer Handvoll
-  gleichzeitiger Verbindungsaufbauten einen Teil rundheraus (`MaxStartups`,
-  voreingestellt `10:30:100`). Das geschieht *vor* jeder Anmeldung, dagegen
-  kann keine Schleuse etwas. Das Verwerfen ist zufaellig - mit drei Versuchen
-  und zufaellig gestreuter Pause kamen alle sechzehn durch (fuenf brauchten
-  einen zweiten Anlauf).
+- **vier Threads** je Auftrag (daher zwei Plaetze statt drei - sonst waeren die
+  sechs Kerne zu stark ueberbucht)
+- **Nachkontrolle**: nach jedem Scan wird gemessen, ob die gescannte Groesse
+  sich ueberhaupt bewegt hat. Wenn nicht, wird einmal wiederholt; hilft das
+  nicht, gibt es eine Fehlermeldung statt einer flachen Linie. Eine still
+  falsche Kurve ist das Schlimmste, was ein Lehrwerkzeug ausgeben kann.
 
-Ein einzelner Nutzer kann ohnehin nichts ueberlappen: waehrend ein Auftrag
-laeuft, sind "Optimieren" und "Scan starten" gesperrt.
-
-SLURM waere die andere Moeglichkeit (`sbatch` ist auf bra08 da), lohnt sich
-aber nicht: die Warteschlange kostet mehr Latenz, als ein ganzer Auftrag heute
-dauert.
+Mit beidem: fuenf von fuenf Laeufen richtig, je 0.10 bis 0.15 s.
 
 ### Grenzen
 
-GFN2-xTB ist eine Einzelreferenzmethode. Die Ethen-Barriere kommt mit 25 statt
+GFN2-xTB ist eine Einzelreferenzmethode. Die Ethen-Barriere kommt mit 28 statt
 etwa 65 kcal/mol heraus - verdrilltes Ethen ist ein Diradikal, und dafuer ist
 die Methode nicht gemacht. Fuer die Lehre ist gerade das ein brauchbarer Punkt:
 Kraftfeld gar nichts, xtb qualitativ richtig und quantitativ daneben, und warum.

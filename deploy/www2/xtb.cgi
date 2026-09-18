@@ -39,16 +39,20 @@ def heimatkandidaten():
     in der Benutzerdatenbank zur effektiven UID - $HOME wird trotzdem
     mitgeprueft, falls jemand den Dienst absichtlich woanders hinlegt.
     """
-    kandidaten = []
+    hier = os.path.dirname(os.path.abspath(__file__))
+    kandidaten = [
+        # Zuerst das eigene Verzeichnis: dort liegt dieses Skript, also kommt
+        # das CGI dort mit Sicherheit hin. Auf das Kontoverzeichnis ist kein
+        # Verlass - auf www2 liefert die Benutzerdatenbank /usr/local/www, und
+        # dorthin reicht das CGI nicht.
+        hier,
+        os.path.dirname(hier),
+        os.environ.get("HOME"),
+    ]
     try:
         kandidaten.append(pwd.getpwuid(os.geteuid()).pw_dir)
     except Exception:
         pass
-    h = os.environ.get("HOME")
-    if h:
-        kandidaten.append(h)
-    # Das Skript liegt in <home>/<webverzeichnis>/xtb.cgi
-    kandidaten.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     raus = []
     for k in kandidaten:
         if k and k not in raus:
@@ -157,10 +161,25 @@ def main():
         # Bewusst OHNE WWW-Authenticate: sonst oeffnet der Browser seinen
         # eigenen Anmeldedialog, und die Seite kann nichts dazu sagen.
         if passwort_erwartet() is None:
-            # Die Suchpfade mitschicken: ohne sie raet man, ob die Datei fehlt
-            # oder das CGI nur woanders nachsieht - genau das ist hier passiert.
-            grund = ("Der Rechendienst ist noch nicht eingerichtet. Gesucht "
-                     "wurde nach: " + ", ".join(PASSWORT_VERSUCHT))
+            # Die Suchpfade mitschicken, und zu jedem, ob das Verzeichnis
+            # ueberhaupt betretbar ist. Ohne das raet man, ob die Datei fehlt,
+            # das CGI woanders nachsieht oder schlicht nicht hineinkommt -
+            # drei Ursachen, die sich sonst nicht unterscheiden lassen.
+            try:
+                wer = pwd.getpwuid(os.geteuid()).pw_name
+            except Exception:
+                wer = "uid %d" % os.geteuid()
+            teile = []
+            for pfad in PASSWORT_VERSUCHT:
+                if os.path.exists(pfad):
+                    lage = "da, aber nicht lesbar"
+                elif os.access(os.path.dirname(pfad), os.X_OK):
+                    lage = "nicht vorhanden"
+                else:
+                    lage = "Ordner nicht betretbar"
+                teile.append("%s (%s)" % (pfad, lage))
+            grund = ("Der Rechendienst ist noch nicht eingerichtet. Das CGI laeuft "
+                     "als '%s' und hat gesucht: %s" % (wer, " | ".join(teile)))
         else:
             grund = "Passwort fehlt oder ist falsch."
         antworten({"ok": False, "anmeldung": True, "fehler": grund},

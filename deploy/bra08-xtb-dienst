@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Rechendienst fuer den Molekuelbaukasten.
+"""Rechenkern fuer den Molekuelbaukasten: Pruefung, Schleuse, xtb-Aufruf.
+
+Wird von zwei Seiten benutzt:
+  - als Skript ueber die Standardeingabe (so ruft der lokale Helfer es per SSH)
+  - als Modul von xtb-server.py, dem HTTPS-Dienst auf bra08
+
+Der urspruengliche Kopftext:
 
 Nimmt einen Auftrag als JSON auf der Standardeingabe entgegen, rechnet ihn mit
 xtb und gibt das Ergebnis als JSON aus. Mehr kann er nicht - und genau das ist
@@ -29,8 +35,12 @@ MAX_PUNKTE   = 60           # Scanpunkte
 # Ohne Schleuse startete jede Anfrage ihr eigenes xtb: bei sechzehn
 # gleichzeitigen Auftraegen waren das 64 Threads auf 6 Kernen und der
 # vierfache Zeitbedarf je Auftrag (nachgemessen).
-PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "3"))
-KERNE        = int(os.environ.get("MOLBAU_KERNE", "2"))
+# xtbs eigener $scan laeuft nur mit vier Threads verlaesslich (nachgemessen:
+# bei 1, 2, 3 und 6 Threads lieferte er reihenweise zehnmal die Startgeometrie,
+# bei 4 in sieben von acht Laeufen das Richtige). Deshalb vier - und zwei
+# Plaetze, damit die sechs Kerne nicht zu stark ueberbucht werden.
+PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "2"))
+KERNE        = int(os.environ.get("MOLBAU_KERNE", "4"))
 WARTEN_MAX   = 60           # Sekunden auf einen freien Platz
 SCHLEUSE     = os.path.expanduser("~/.cache/molbau-schleuse")
 
@@ -126,19 +136,65 @@ def zwaenge_pruefen(roh, natome):
     return raus
 
 
-def eingabe_bauen(zwaenge, scan):
+# Kraft der Zwangsfeder. xtb haelt eine Bedingung nicht hart, sondern federnd;
+# je steifer, desto genauer wird der Sollwert getroffen - zu steif macht die
+# Optimierung zaeh. 5.0 trifft auf Bruchteile eines Grades.
+FEDER = 5.0
+
+
+def eingabe_bauen(zwaenge, ersatzwerte=None):
+    """$constrain-Block. ersatzwerte[i] ueberschreibt den Sollwert der i-ten
+    Bedingung - so wird beim Scan Punkt fuer Punkt weitergerueckt."""
     if not zwaenge:
         return None
-    zeilen = ["$constrain", "  force constant=0.5"]
-    for name, idx, wert in zwaenge:
+    zeilen = ["$constrain", "  force constant=%.3f" % FEDER]
+    for n, (name, idx, wert) in enumerate(zwaenge):
+        if ersatzwerte and n in ersatzwerte:
+            wert = ersatzwerte[n]
         zeilen.append("  %s: %s, %.6f" % (name, ",".join(str(i) for i in idx), wert))
     zeilen.append("$end")
-    if scan:
-        nr = scan["nr"]
-        zeilen += ["$scan",
-                   "  %d: %.6f, %.6f, %d" % (nr + 1, scan["von"], scan["bis"], scan["punkte"]),
-                   "$end"]
     return "\n".join(zeilen) + "\n"
+
+
+def wert_messen(typ, idx, v):
+    """Abstand, Winkel oder Diederwinkel aus Koordinaten (Liste von [x,y,z]).
+    Gebraucht fuer die Nachkontrolle, ob ein Scan sich wirklich bewegt hat."""
+    def sub(a, b): return [a[k] - b[k] for k in range(3)]
+    def dt(a, b):  return sum(a[k] * b[k] for k in range(3))
+    def cr(a, b):  return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]
+    p = [v[i - 1] for i in idx]                 # Atomnummern sind 1-basiert
+    if typ == "distance":
+        return math.sqrt(dt(sub(p[0], p[1]), sub(p[0], p[1])))
+    if typ == "angle":
+        u, w = sub(p[0], p[1]), sub(p[2], p[1])
+        c = dt(u, w) / math.sqrt(dt(u, u) * dt(w, w))
+        return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+    b1, b2, b3 = sub(p[1], p[0]), sub(p[2], p[1]), sub(p[3], p[2])
+    n1, n2 = cr(b1, b2), cr(b2, b3)
+    nb = math.sqrt(dt(b2, b2))
+    return math.degrees(math.atan2(dt(cr(n1, n2), [x / nb for x in b2]), dt(n1, n2)))
+
+
+def bilder_lesen(text, natome):
+    """Mehrbild-XYZ in [(energie, [[x,y,z], ...]), ...]."""
+    z = text.split("\n")
+    raus, i = [], 0
+    while i < len(z):
+        if not z[i].strip().isdigit():
+            i += 1
+            continue
+        n = int(z[i].strip())
+        m = re.search(r"energy:\s*(-?\d+\.\d+)", z[i + 1] or "")
+        koord = []
+        for a in range(n):
+            t = (z[i + 2 + a] or "").split()
+            if len(t) < 4:
+                break
+            koord.append([float(t[1]), float(t[2]), float(t[3])])
+        if len(koord) == n:
+            raus.append((float(m.group(1)) if m else float("nan"), koord))
+        i += 2 + n
+    return raus
 
 
 def wbo_lesen(pfad):
@@ -181,39 +237,87 @@ def rechnen(auftrag):
     gewartet = time.time() - t_warte
     d = tempfile.mkdtemp(prefix="molbau-")
     try:
-        open(os.path.join(d, "m.xyz"), "w").write(xyz)
-        befehl = [XTB, "m.xyz", "--gfn", "2", "--chrg", str(ladung), "--uhf", str(uhf)]
-        eingabe = eingabe_bauen(zwaenge, scan)
-        if eingabe:
-            open(os.path.join(d, "in.inp"), "w").write(eingabe)
-            befehl += ["--input", "in.inp"]
-        befehl += ["--grad"] if art == "sp" else ["--opt"]
-
         umgebung = dict(os.environ, XTBPATH=XTBPATH, OMP_NUM_THREADS=str(KERNE),
                         MKL_NUM_THREADS=str(KERNE), OMP_STACKSIZE="1G")
         t0 = time.time()
-        lauf = subprocess.run(befehl, cwd=d, env=umgebung, capture_output=True,
-                              text=True, timeout=MAX_SEKUNDEN)
-        dauer = time.time() - t0
 
-        energien = re.findall(r"TOTAL ENERGY\s+(-?\d+\.\d+)", lauf.stdout)
-        if lauf.returncode != 0 and not energien:
-            zeilen = [z for z in lauf.stdout.splitlines() if z.strip()][-8:]
-            raise Fehler("xtb ist gescheitert: " + " | ".join(zeilen)[-400:])
+        def einmal(geometrie, eingabe, modus, frist):
+            """Ein xtb-Aufruf. Liefert (energie, neue Geometrie oder None)."""
+            open(os.path.join(d, "m.xyz"), "w").write(geometrie)
+            # --opt bzw. --grad direkt hinter die Datei: xtb wertet die
+            # Befehlszeile der Reihe nach aus.
+            befehl = [XTB, "m.xyz", modus]
+            if eingabe:
+                open(os.path.join(d, "in.inp"), "w").write(eingabe)
+                befehl += ["--input", "in.inp"]
+            befehl += ["--gfn", "2", "--chrg", str(ladung), "--uhf", str(uhf)]
+            lauf = subprocess.run(befehl, cwd=d, env=umgebung, capture_output=True,
+                                  text=True, timeout=max(5, frist))
+            energien = re.findall(r"TOTAL ENERGY\s+(-?\d+\.\d+)", lauf.stdout)
+            if not energien:
+                zeilen = [z for z in lauf.stdout.splitlines() if z.strip()][-8:]
+                raise Fehler("xtb ist gescheitert: " + " | ".join(zeilen)[-400:])
+            fertig = os.path.join(d, "xtbopt.xyz")
+            neu = open(fertig).read() if os.path.exists(fertig) else None
+            return float(energien[-1]), neu
 
-        ergebnis = {"ok": True, "art": art, "sekunden": round(dauer, 2),
-                    "wartezeit": round(gewartet, 2),
-                    "energie": float(energien[-1]) if energien else None,
-                    "bindungsordnungen": wbo_lesen(os.path.join(d, "wbo"))}
-
-        def lies(name):
-            p = os.path.join(d, name)
-            return open(p).read() if os.path.exists(p) else None
+        ergebnis = {"ok": True, "art": art, "wartezeit": round(gewartet, 2)}
 
         if art == "scan":
-            ergebnis["trajektorie"] = lies("xtbscan.log")
-        if art in ("opt", "scan"):
-            ergebnis["geometrie"] = lies("xtbopt.xyz")
+            # xtb faehrt den Scan selbst ($scan-Block) - aber es wird
+            # nachgeprueft. Dieser Build liefert sporadisch n-mal die
+            # Startgeometrie: kein Fehler, Exit 0, im Protokoll steht sogar
+            # "RELAXED SCAN". Eine still falsche Kurve ist das Schlimmste, was
+            # ein Lehrwerkzeug ausgeben kann, also wird jedes Ergebnis daran
+            # gemessen, ob die gescannte Groesse sich ueberhaupt bewegt hat.
+            zname, zidx, _ = zwaenge[scan["nr"]]
+
+            def scan_versuch():
+                eingabe = eingabe_bauen(zwaenge) + (
+                    "$scan\n  %d: %.6f, %.6f, %d\n$end\n"
+                    % (scan["nr"] + 1, scan["von"], scan["bis"], scan["punkte"]))
+                e, _g = einmal(xyz, eingabe, "--opt",
+                               MAX_SEKUNDEN - (time.time() - t0))
+                log = os.path.join(d, "xtbscan.log")
+                if not os.path.exists(log):
+                    return None, None
+                bilder = bilder_lesen(open(log).read(), natome)
+                werte = [wert_messen(zname, zidx, k) for _e, k in bilder]
+                return bilder, werte
+
+            bilder, werte = scan_versuch()
+            bewegt = werte and (max(werte) - min(werte)) > 1e-3
+            if not bewegt:
+                # Einmal wiederholen - der Fehler tritt nicht bei jedem Lauf auf.
+                bilder, werte = scan_versuch()
+                bewegt = werte and (max(werte) - min(werte)) > 1e-3
+            if not bewegt:
+                raise Fehler(
+                    "xtb hat den Scan nicht ausgefuehrt: alle %d Punkte liegen "
+                    "bei demselben Wert. Das kommt auf diesem Build vor; bitte "
+                    "noch einmal starten." % (len(werte) if werte else 0))
+
+            ergebnis["trajektorie"] = "".join(
+                "%d\n energy: %.12f   ist: %.6f\n%s\n"
+                % (natome, e,
+                   wert_messen(zname, zidx, k),
+                   "\n".join("%-3s %16.10f %16.10f %16.10f"
+                              % (xyz.split("\n")[2 + n].split()[0], p[0], p[1], p[2])
+                              for n, p in enumerate(k)))
+                for e, k in bilder)
+            ergebnis["energie"] = bilder[-1][0]
+            geo = os.path.join(d, "xtbopt.xyz")
+            ergebnis["geometrie"] = open(geo).read() if os.path.exists(geo) else None
+        else:
+            eingabe = eingabe_bauen(zwaenge)
+            e, neu_geo = einmal(xyz, eingabe, "--grad" if art == "sp" else "--opt",
+                                MAX_SEKUNDEN)
+            ergebnis["energie"] = e
+            if art == "opt":
+                ergebnis["geometrie"] = neu_geo
+
+        ergebnis["sekunden"] = round(time.time() - t0, 2)
+        ergebnis["bindungsordnungen"] = wbo_lesen(os.path.join(d, "wbo"))
         return ergebnis
     finally:
         shutil.rmtree(d, ignore_errors=True)
