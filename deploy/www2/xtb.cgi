@@ -29,12 +29,48 @@ Preis: bei falscher Anmeldung startet das CGI immerhin kurz. Es bricht aber ab,
 bevor es irgendetwas anfasst - kein ssh, keine Datei, kein Unterprozess.
 """
 
-import base64, hmac, json, os, random, subprocess, sys, time
+import base64, hmac, json, os, pwd, random, subprocess, sys, time
 
-SCHLUESSEL  = os.path.expanduser("~/.ssh/bra08_xtb")
-# Punktdatei, damit Apache sie nicht ausliefert (nachgemessen: 403). Das Home
+def heimatkandidaten():
+    """Moegliche Heimatverzeichnisse des Kontos, unter dem das CGI laeuft.
+
+    Auf $HOME ist hier kein Verlass: cgiwrap setzt es nicht zwangslaeufig, und
+    wenn doch, muss es nicht das Konto-Home sein. Massgeblich ist der Eintrag
+    in der Benutzerdatenbank zur effektiven UID - $HOME wird trotzdem
+    mitgeprueft, falls jemand den Dienst absichtlich woanders hinlegt.
+    """
+    kandidaten = []
+    try:
+        kandidaten.append(pwd.getpwuid(os.geteuid()).pw_dir)
+    except Exception:
+        pass
+    h = os.environ.get("HOME")
+    if h:
+        kandidaten.append(h)
+    # Das Skript liegt in <home>/<webverzeichnis>/xtb.cgi
+    kandidaten.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    raus = []
+    for k in kandidaten:
+        if k and k not in raus:
+            raus.append(k)
+    return raus
+
+
+def suchen(name):
+    """Ersten vorhandenen Treffer liefern, sonst None - samt Suchpfaden."""
+    versucht = []
+    for h in heimatkandidaten():
+        pfad = os.path.join(h, name)
+        versucht.append(pfad)
+        if os.path.exists(pfad):
+            return pfad, versucht
+    return None, versucht
+
+
+# Punktdateien, damit Apache sie nicht ausliefert (nachgemessen: 403). Das Home
 # ist auf www2 die DocumentRoot, es gibt kein "ausserhalb des Webbaums".
-PASSWORTDATEI = os.path.expanduser("~/.molbau-passwort")
+SCHLUESSEL, SCHLUESSEL_VERSUCHT = suchen(".ssh/bra08_xtb")
+PASSWORTDATEI, PASSWORT_VERSUCHT = suchen(".molbau-passwort")
 ZIEL        = "flbi@bra08.chemie.hu-berlin.de"
 MAX_ANFRAGE = 2_000_000       # Byte
 # Drueben koennen 60 s Warten an der Schleuse und 120 s Rechnen zusammenkommen,
@@ -84,6 +120,8 @@ def antworten(obj, status="200 OK"):
 
 
 def passwort_erwartet():
+    if not PASSWORTDATEI:
+        return None
     try:
         with open(PASSWORTDATEI) as f:
             return f.read().strip()
@@ -118,11 +156,14 @@ def main():
     if not angemeldet():
         # Bewusst OHNE WWW-Authenticate: sonst oeffnet der Browser seinen
         # eigenen Anmeldedialog, und die Seite kann nichts dazu sagen.
-        antworten({"ok": False, "anmeldung": True,
-                   "fehler": ("Der Rechendienst ist noch nicht eingerichtet "
-                              "(auf dem Webserver fehlt ~/.molbau-passwort).")
-                             if passwort_erwartet() is None
-                             else "Passwort fehlt oder ist falsch."},
+        if passwort_erwartet() is None:
+            # Die Suchpfade mitschicken: ohne sie raet man, ob die Datei fehlt
+            # oder das CGI nur woanders nachsieht - genau das ist hier passiert.
+            grund = ("Der Rechendienst ist noch nicht eingerichtet. Gesucht "
+                     "wurde nach: " + ", ".join(PASSWORT_VERSUCHT))
+        else:
+            grund = "Passwort fehlt oder ist falsch."
+        antworten({"ok": False, "anmeldung": True, "fehler": grund},
                   "401 Unauthorized")
         return
 
@@ -135,9 +176,10 @@ def main():
         antworten({"ok": False, "fehler": "nur GET und POST"}, "405 Method Not Allowed")
         return
 
-    if not os.path.exists(SCHLUESSEL):
+    if not SCHLUESSEL:
         antworten({"ok": False,
-                   "fehler": "Auf dem Webserver fehlt der SSH-Schluessel fuer bra08."},
+                   "fehler": "Auf dem Webserver fehlt der SSH-Schluessel fuer bra08. "
+                             "Gesucht wurde nach: " + ", ".join(SCHLUESSEL_VERSUCHT)},
                   "503 Service Unavailable")
         return
 
