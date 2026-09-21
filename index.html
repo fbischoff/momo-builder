@@ -3342,9 +3342,8 @@ function optimierungStarten() {
     lauf = new FireLauf(zwaengeBauen());
     if (lauf.fehler) { melde(lauf.fehler, true); lauf = null; return; }
     laeuft = true;
-    letzterScan = null;
     abspielenStoppen();
-    gewaehlterPunkt = -1;
+    kurveSetzen(null, null, null);
     document.getElementById("btnOpt").textContent = "Anhalten";
     schubladeOeffnen("Energieverlauf");
 }
@@ -3493,7 +3492,7 @@ function scanStarten() {
     if (laeuft) optimierungStoppen("Angehalten");
     merken();
     abspielenStoppen();
-    gewaehlterPunkt = -1;
+    kurveSetzen(null, null, null);
     scanLauf = new Scan(zwaengeUI, nr, von, bis, np);
     document.getElementById("btnScan").textContent = "Scan anhalten";
     schubladeOeffnen("Scan", true);
@@ -3505,8 +3504,7 @@ function scanStoppen(grund) {
     scanLauf = null;
     document.getElementById("btnScan").textContent = "Scan starten";
     szeneAufbauen(); statusAktualisieren();
-    letzterScan = sc;
-    letzterVerlauf = null; letzteBilder = null;
+    kurveSetzen(sc, null, null);
     graphZeichnen(); tabelleZeichnen();
     melde(grund + ": " + sc.punkte.length + " von " + sc.n + " Punkten" +
           (sc.fehler ? " (" + sc.fehler + ")" : ""), !!sc.fehler);
@@ -3585,18 +3583,28 @@ function dienstKopf() {
     return k;
 }
 
+// Antwort auspacken. Erst den Rumpf lesen, dann JSON: der Dienst legt seine
+// Begruendung auch in eine 401 oder 503, und wer bei r.ok abbricht, wirft
+// genau die Erklaerung weg, die er dem Nutzer zeigen wollte. Eine HTML-Seite
+// statt JSON heisst fast immer, dass an dieser Adresse kein Rechendienst
+// liegt - eine nuetzlichere Auskunft als der Parserfehler.
+function antwortLesen(r) {
+    return r.text().then(function (text) {
+        var j;
+        try { j = JSON.parse(text); }
+        catch (e) { throw new Error("HTTP " + r.status + " - dort antwortet kein Rechendienst."); }
+        return j;
+    });
+}
+
 function dienstRufen(auftrag) {
     if (!rechner.url) return Promise.reject(new Error("Keine Adresse fuer den Rechendienst."));
     return fetch(rechner.url, { method: "POST", headers: dienstKopf(),
                                 body: JSON.stringify(auftrag) })
-        .then(function (r) {
-            return r.text().then(function (t) {
-                var j;
-                try { j = JSON.parse(t); }
-                catch (e) { throw new Error("Keine gueltige Antwort (HTTP " + r.status + ")"); }
-                if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
-                return j;
-            });
+        .then(antwortLesen)
+        .then(function (j) {
+            if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
+            return j;
         });
 }
 
@@ -3672,19 +3680,7 @@ function xtbPruefen() {
     if (!rechner.passwort) { rechnerMelden("Erst das Passwort eintragen.", true); return; }
     rechnerMelden("Verbindung wird geprueft ...");
     fetch(rechner.url, { headers: dienstKopf() })
-        .then(function (r) {
-            return r.text().then(function (t) {
-                var j;
-                try { j = JSON.parse(t); }
-                catch (e) {
-                    // Eine HTML-Seite statt JSON heisst fast immer: an dieser
-                    // Adresse liegt der Dienst nicht. Das ist eine nuetzlichere
-                    // Auskunft als der Parserfehler.
-                    throw new Error("HTTP " + r.status + " - dort antwortet kein Rechendienst.");
-                }
-                return j;
-            });
-        })
+        .then(antwortLesen)
         .then(function (j) {
             rechner.bereit = !!j.ok;
             rechnerMelden(j.ok ? "Dienst erreichbar (" + (j.ziel || "xtb") + ")."
@@ -3694,6 +3690,13 @@ function xtbPruefen() {
             rechner.bereit = false;
             rechnerMelden("Nicht erreichbar: " + e.message, true);
         });
+}
+
+// Ein gelungener Auftrag ist zugleich die beste Erreichbarkeitspruefung, die
+// es gibt - besser als der Knopf daneben, der nur ein GET schickt.
+function xtbGelungen(j) {
+    rechner.bereit = true;
+    rechnerMelden("Dienst erreichbar, zuletzt " + j.sekunden + " s gerechnet.");
 }
 
 function xtbBeschaeftigt(an, was) {
@@ -3706,20 +3709,17 @@ function xtbBeschaeftigt(an, was) {
 function xtbOptimieren() {
     if (molekuel.atome.length < 2) { melde("Zu wenig Atome.", true); return; }
     xtbBeschaeftigt(true, "Optimierung");
-    var vorher = schnappschuss();
     dienstRufen({ auftrag: "opt", atome: atomeFuerDienst(), ladung: ladung(),
                   uhf: uhfFuerDienst(), zwaenge: zwaengeFuerDienst() })
         .then(function (j) {
             merken();
             koordinatenUebernehmen(j.geometrie);
-            letzterScan = null; letzterVerlauf = null; letzteBilder = null;
-            gewaehlterPunkt = -1;
+            kurveSetzen(null, null, null);
             positionenAktualisieren(); messwertAktualisieren(); statusAktualisieren();
             graphZeichnen(); tabelleZeichnen();
             document.getElementById("energie").textContent =
                 "E = " + j.energie.toFixed(6) + " Eh (GFN2-xTB)";
-            rechner.bereit = true;
-            rechnerMelden("Dienst erreichbar, zuletzt " + j.sekunden + " s gerechnet.");
+            xtbGelungen(j);
             melde("xTB fertig in " + j.sekunden + " s");
         })
         .catch(function (e) { melde("xTB: " + e.message, true); })
@@ -3789,14 +3789,11 @@ function xtbScannen() {
                   scan: { nr: nr, von: von, bis: bis, punkte: np } })
         .then(function (j) {
             merken();
-            letzterScan = xtbScanVerpacken(j, nr, von, bis);
-            letzterVerlauf = null; letzteBilder = null;
-            gewaehlterPunkt = -1;
+            kurveSetzen(xtbScanVerpacken(j, nr, von, bis), null, null);
             schubladeOeffnen("Scan (GFN2-xTB)", true);
             graphZeichnen(); tabelleZeichnen();
             punktZeigen(0);
-            rechner.bereit = true;
-            rechnerMelden("Dienst erreichbar, zuletzt " + j.sekunden + " s gerechnet.");
+            xtbGelungen(j);
             melde("xTB-Scan fertig: " + letzterScan.punkte.length +
                   " Punkte in " + j.sekunden + " s");
         })
@@ -3824,6 +3821,20 @@ var abspielUhr = null;
 var graphAbbildung = null;     // Daten <-> Pixel, vom Zeichnen gemerkt
 var fadenkreuz = -1;           // Punkt unter dem Zeiger, -1 = keiner
 
+// Was die Kurve zeigt, sind vier zusammengehoerende Angaben: ein Scan ODER ein
+// Optimierungsverlauf, die Geometrien dazu, und welcher Punkt gerade gewaehlt
+// ist. Sie einzeln zu setzen ging acht Stellen lang gut und war trotzdem eine
+// Falle: punkteQuelle() bevorzugt letzterScan, ein vergessenes "letzterScan =
+// null" zeigt also nach einer Optimierung noch die Punkte des vorigen Scans -
+// mit Geometrien, die zum aktuellen Molekuel nicht mehr passen muessen.
+// Deshalb nur noch hierueber, und die Quelle wird ausdruecklich benannt.
+function kurveSetzen(scan, verlauf, bilder) {
+    letzterScan    = scan    || null;
+    letzterVerlauf = verlauf || null;
+    letzteBilder   = bilder  || null;
+    gewaehlterPunkt = -1;
+}
+
 function schubladeOeffnen(titel, istScan) {
     var sch = document.getElementById("schublade");
     document.getElementById("schubladeTitel").textContent = titel;
@@ -3836,20 +3847,25 @@ function schubladeOeffnen(titel, istScan) {
     document.getElementById("btnTraj").style.display = istScan ? "" : "none";
 }
 
-// Sammelt, was gezeichnet werden soll: {punkte:[{x,y,ok}], xText, yText, titel}
+// Ein Scan als Kurve - fuer den laufenden wie fuer den fertigen dieselbe
+// Gestalt. Nur die Markerschwelle unterscheidet sich: beim laufenden zaehlt
+// die geplante Punktzahl, sonst waeren am Anfang Marker da, die spaeter
+// verschwinden.
+function scanDaten(sc, geplant) {
+    var z = sc.zwaenge[sc.nr];
+    return {
+        punkte: sc.punkte.map(function (p) {
+            return { x: p.soll, y: p.E, ok: p.konvergiert };
+        }),
+        xText: MESS_NAME[z.typ] + " / " + (z.typ === "abstand" ? "A" : "Grad"),
+        yText: "E / (kcal/mol)",
+        marker: (geplant || sc.punkte.length) <= 60
+    };
+}
+
+// Sammelt, was gezeichnet werden soll: {punkte:[{x,y,ok}], xText, yText, marker}
 function graphDatenBauen() {
-    if (letzterScan && letzterScan.punkte.length) {
-        var z = letzterScan.zwaenge[letzterScan.nr];
-        var einheit = z.typ === "abstand" ? "A" : "Grad";
-        return {
-            punkte: letzterScan.punkte.map(function (p) {
-                return { x: p.soll, y: p.E, ok: p.konvergiert };
-            }),
-            xText: MESS_NAME[z.typ] + " / " + einheit,
-            yText: "E / (kcal/mol)",
-            marker: letzterScan.punkte.length <= 60
-        };
-    }
+    if (letzterScan && letzterScan.punkte.length) return scanDaten(letzterScan);
     if (letzterVerlauf && letzterVerlauf.length) {
         return {
             punkte: letzterVerlauf.map(function (p) {
@@ -3997,10 +4013,7 @@ function graphZeichnen() {
     var lein = document.getElementById("graph");
     if (!lein) return;
     var d = (scanLauf && scanLauf.punkte.length)
-        ? { punkte: scanLauf.punkte.map(function (p) { return { x: p.soll, y: p.E, ok: p.konvergiert }; }),
-            xText: MESS_NAME[scanLauf.zwaenge[scanLauf.nr].typ] +
-                   " / " + (scanLauf.zwaenge[scanLauf.nr].typ === "abstand" ? "A" : "Grad"),
-            yText: "E / (kcal/mol)", marker: scanLauf.n <= 60 }
+        ? scanDaten(scanLauf, scanLauf.n)
         : graphDatenBauen();
     graphDaten = d;
 
@@ -4552,12 +4565,16 @@ window.molbau = {
     _trajektorieLesen: trajektorieLesen,
     _koordinatenUebernehmen: koordinatenUebernehmen,
     _xtbScanVerpacken: function (j, nr, von, bis) {
-        letzterScan = xtbScanVerpacken(j, nr, von, bis);
-        letzterVerlauf = null; letzteBilder = null; gewaehlterPunkt = -1;
+        kurveSetzen(xtbScanVerpacken(j, nr, von, bis), null, null);
         graphZeichnen(); tabelleZeichnen();
         return letzterScan;
     },
     _zwaenge: function () { return zwaengeUI; },
+    // Wie viele Punkte die Kurve gerade anbietet - also das, woran
+    // punktZeigen(), die Pfeiltasten und der Tabellenklick sich halten.
+    // Null heisst: keine Kurve. Fuer die Pruefung, dass ein neuer Lauf die
+    // Punkte des vorigen wirklich wegraeumt.
+    _kurvenPunkte: function () { var q = punkteQuelle(); return q ? q.anzahl : 0; },
     // Kraftfeldenergie der aktuellen Geometrie - zum Nachrechnen, ob eine
     // zurueckgeholte Struktur wirklich zur angezeigten Energie gehoert.
     energie: function () {
@@ -4587,8 +4604,7 @@ window.molbau = {
         var sc = new Scan(bedingungen, nr, start, ende, punkte, schwelle);
         var wache = 0;
         while (!sc.einSchritt() && ++wache < 5000000) { /* laeuft */ }
-        letzterScan = sc; letzterVerlauf = null; letzteBilder = null;
-        gewaehlterPunkt = -1;
+        kurveSetzen(sc, null, null);
         schubladeOeffnen("Scan", true);
         szeneAufbauen(); statusAktualisieren();
         graphZeichnen(); tabelleZeichnen();
@@ -4610,8 +4626,7 @@ window.molbau = {
             if (l.einSchritt()) break;
         }
         l.abschliessen();
-        letzterVerlauf = l.verlauf; letzteBilder = l.bilder; letzterScan = null;
-        gewaehlterPunkt = -1;
+        kurveSetzen(null, l.verlauf, l.bilder);
         l.zurueckschreiben();
         positionenAktualisieren(); statusAktualisieren();
         graphZeichnen(); tabelleZeichnen();
@@ -4673,8 +4688,7 @@ window.molbau = {
         var l = new FireLauf(), fertig = false;
         while (!fertig && l.schritt < (maxSchritte || MAX_SCHRITTE)) fertig = l.einSchritt();
         l.abschliessen();
-        letzterVerlauf = l.verlauf; letzteBilder = l.bilder; letzterScan = null;
-        gewaehlterPunkt = -1;
+        kurveSetzen(null, l.verlauf, l.bilder);
         l.zurueckschreiben();
         positionenAktualisieren(); statusAktualisieren();
         graphZeichnen(); tabelleZeichnen();

@@ -228,25 +228,21 @@ def mitgeschicktes_passwort():
     return None, None
 
 
-def angemeldet():
-    """True, wenn die Anfrage das richtige Passwort mitbringt.
+def anmeldung_pruefen():
+    """None, wenn die Anfrage das richtige Passwort mitbringt - sonst der
+    Grund, im Klartext fuer die Seite.
 
-    Ohne Passwortdatei wird alles abgewiesen - lieber unbenutzbar als ein
+    Pruefung und Begruendung in *einer* Funktion, weil sie dieselben drei
+    Auskuenfte brauchen: ob es eine Passwortdatei gibt, ob ueberhaupt ein
+    Passwort ankam, und ob es stimmt. Getrennt gaben sie dieselben Dateien
+    bis zu dreimal je abgewiesener Anfrage aus - und sie konnten
+    auseinanderlaufen.
+
+    Ohne Passwortdatei wird alles abgewiesen: lieber unbenutzbar als ein
     offener Rechenzugang unter HU-Namen.
     """
-    art, soll, _datei = geheimnis_lesen()
+    art, soll, datei = geheimnis_lesen()
     if not soll:
-        return False
-    ist, _woher = mitgeschicktes_passwort()
-    if ist is None:
-        return False
-    return stimmt(ist, art, soll)
-
-
-def anmeldung_fehlt():
-    """401 beantworten - bewusst OHNE WWW-Authenticate (siehe Kopftext)."""
-    art, _soll, datei = geheimnis_lesen()
-    if _soll is None:
         # Die Suchpfade mitschicken, und zu jedem, ob das Verzeichnis
         # ueberhaupt betretbar ist. Ohne das raet man, ob die Datei fehlt,
         # das CGI woanders nachsieht oder schlicht nicht hineinkommt - drei
@@ -265,25 +261,26 @@ def anmeldung_fehlt():
             else:
                 lage = "Ordner nicht betretbar"
             teile.append("%s (%s)" % (pfad, lage))
-        grund = ("Der Rechendienst ist noch nicht eingerichtet. Das CGI laeuft "
-                 "als '%s' und hat gesucht: %s" % (wer, " | ".join(teile)))
-    elif mitgeschicktes_passwort()[0] is None:
+        return ("Der Rechendienst ist noch nicht eingerichtet. Das CGI laeuft "
+                "als '%s' und hat gesucht: %s" % (wer, " | ".join(teile)))
+
+    ist, woher = mitgeschicktes_passwort()
+    if ist is None:
         # Der wichtigste Zweig, und frueher im selben Satz wie "falsch"
         # versteckt. Ein Passwort, das nie ankommt, und ein falsches
         # Passwort sind voellig verschiedene Fehler - und der erste ist
         # nicht einmal einer des Nutzers.
-        grund = ("Es ist gar kein Passwort angekommen. Apache entfernt den "
-                 "Authorization-Header, bevor ein CGI ihn sieht, solange nicht "
-                 "'CGIPassAuth On' gesetzt ist. Die Seite schickt es deshalb "
-                 "zusaetzlich als X-Molbau-Passwort - eine zu alte index.html "
-                 "tut das noch nicht.")
-    else:
-        grund = ("Passwort ist falsch (angekommen ueber %s). Verglichen wurde "
-                 "gegen %s (%s)."
-                 % (mitgeschicktes_passwort()[1], datei,
-                    "Ableitung" if art == "hash" else "Klartext"))
-    antworten({"ok": False, "anmeldung": True, "fehler": grund},
-              "401 Unauthorized")
+        return ("Es ist gar kein Passwort angekommen. Apache entfernt den "
+                "Authorization-Header, bevor ein CGI ihn sieht, solange nicht "
+                "'CGIPassAuth On' gesetzt ist. Die Seite schickt es deshalb "
+                "zusaetzlich als X-Molbau-Passwort - eine zu alte index.html "
+                "tut das noch nicht.")
+
+    if not stimmt(ist, art, soll):
+        return ("Passwort ist falsch (angekommen ueber %s). Verglichen wurde "
+                "gegen %s (%s)."
+                % (woher, datei, "Ableitung" if art == "hash" else "Klartext"))
+    return None
 
 
 def fassung(kern):
@@ -314,8 +311,11 @@ def fassung(kern):
 def main():
     art = os.environ.get("REQUEST_METHOD", "GET").upper()
 
-    if not angemeldet():
-        anmeldung_fehlt()
+    # Bewusst OHNE WWW-Authenticate antworten (siehe Kopftext).
+    grund = anmeldung_pruefen()
+    if grund:
+        antworten({"ok": False, "anmeldung": True, "fehler": grund},
+                  "401 Unauthorized")
         return
 
     if art not in ("GET", "POST"):

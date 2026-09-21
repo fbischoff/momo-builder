@@ -75,6 +75,11 @@ Das Verzeichnis wird angelegt, falls es fehlt. Ohne den zweiten Schritt laeuft
 die Seite mit Kraftfeld, und `xtb.cgi` antwortet mit 503 und der Liste der
 Pfade, unter denen es xtb gesucht hat.
 
+Alle Skripte hier lesen `gemeinsam.sh` ein - Konto aus `deploy.local.env`,
+eine offengehaltene SSH-Verbindung, Paket samt Pruefsumme holen, die
+Sperr-`.htaccess` schreiben, von aussen nachmessen, dass etwas *nicht*
+abrufbar ist. Wer ein weiteres Programm einrichtet, faengt dort an.
+
 ## xtb einrichten
 
 ```bash

@@ -928,6 +928,33 @@ block("Kurvenpunkte", function () {
           nachRechts === 6 && M.gewaehlterPunkt() === 5,
           "5 -> " + nachRechts + " -> " + M.gewaehlterPunkt());
 
+    // --- Ein neuer Lauf raeumt die Punkte des vorigen weg ---
+    // Der Graph zeigte waehrend eines laufenden Scans zwar den neuen, aber
+    // punkteQuelle() bevorzugt letzterScan - und den setzte scanStarten()
+    // nicht zurueck. Ein Klick in die Tabelle holte damit die Geometrie des
+    // *vorigen* Scans, die zum Molekuel auf dem Schirm nichts mehr zu tun
+    // haben muss. Faellt nicht auf, weil die Kurve richtig aussieht.
+    M.laden("2\n\nC 0 0 0\nC 1.54 0 0\n"); M.absaettigen(); M.optimiere();
+    var idN = M.molekuel().atome.map(function (a) { return a.id; });
+    M.scan([{ typ: "dieder", ids: [idN[2], idN[0], idN[1], idN[5]], wert: 0 }],
+           0, 0, 120, 13, FEIN);
+    var vorPunkte = M._kurvenPunkte();
+
+    M._zwaenge().length = 0;
+    M._zwaenge().push({ typ: "dieder", ids: [idN[2], idN[0], idN[1], idN[5]], wert: 0 });
+    document.getElementById("scanWelche").innerHTML = '<option value="0">x</option>';
+    document.getElementById("scanVon").value = "0";
+    document.getElementById("scanBis").value = "60";
+    document.getElementById("scanPunkte").value = "7";
+    document.getElementById("btnScan").click();          // startet den Scan
+    var nachStart = M._kurvenPunkte();
+    document.getElementById("btnScan").click();          // und haelt ihn an
+    M._zwaenge().length = 0;
+
+    pruef("ein neuer Scan raeumt die Punkte des vorigen weg",
+          vorPunkte === 13 && nachStart === 0,
+          "vorher " + vorPunkte + " Punkte, nach dem Start " + nachStart);
+
     document.getElementById("schublade").open = false;
 });
 

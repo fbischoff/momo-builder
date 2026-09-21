@@ -34,13 +34,7 @@ URL="https://github.com/openmopac/mopac/releases/download/v${FASSUNG}/${PAKET}"
 SUMME="bc1a814aaf58451ab743efedd967a3ed3b26f61689f562dcc9339a5c4b1a9377"
 GLIBC_MIN="2.34"
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-LOCAL_ENV="${MOLBAU_LOCAL_ENV:-$ROOT/deploy/deploy.local.env}"
-if [ -f "$LOCAL_ENV" ]; then set -a; . "$LOCAL_ENV"; set +a; fi
-
-ACCOUNT="${WWW2_ACCOUNT:-}"
-HOST="${WWW2_HOST:-www2.hu-berlin.de}"
-SITE="${WWW2_SITE-}"
+. "$(dirname "${BASH_SOURCE[0]}")/gemeinsam.sh"
 CACHE="${MOLBAU_CACHE:-${TMPDIR:-/tmp}}/molbau-mopac"
 
 NUR_TEST=0
@@ -52,61 +46,24 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$ACCOUNT" ] || { echo "WWW2_ACCOUNT fehlt - siehe deploy/deploy.local.env." >&2; exit 1; }
-
+konto_pruefen
 cd "$ROOT"
-say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-
-CTL="$(mktemp -u "${TMPDIR:-/tmp}/www2-mopac-XXXXXX")"
-SSH=(ssh -o ControlMaster=auto -o ControlPath="$CTL" -o ControlPersist=600)
-trap 'ssh -o ControlPath="$CTL" -O exit "${ACCOUNT}@${HOST}" 2>/dev/null || true' EXIT
+ssh_verbindung mopac
 
 if [ "$NUR_TEST" = 0 ]; then
-    mkdir -p "$CACHE"
-    if [ ! -f "$CACHE/$PAKET" ]; then
-        say "Herunterladen: $URL"
-        curl -sSL --fail -o "$CACHE/$PAKET.teil" "$URL"
-        mv "$CACHE/$PAKET.teil" "$CACHE/$PAKET"
-    else
-        say "Aus dem Zwischenspeicher: $CACHE/$PAKET"
-    fi
-
-    say "Pruefsumme"
-    ist="$(shasum -a 256 "$CACHE/$PAKET" | cut -d' ' -f1)"
-    if [ "$ist" != "$SUMME" ]; then
-        echo "  Pruefsumme stimmt nicht!" >&2
-        echo "  erwartet: $SUMME" >&2
-        echo "  bekommen: $ist" >&2
-        echo "  Entweder wurde eine neue Fassung unter demselben Namen" >&2
-        echo "  veroeffentlicht - dann den Wert im Skript bewusst nachziehen -" >&2
-        echo "  oder die Datei ist unterwegs beschaedigt worden." >&2
-        rm -f "$CACHE/$PAKET"
-        exit 1
-    fi
-    echo "  ok ($SUMME)"
+    paket_holen "$CACHE" "$PAKET" "$URL" "$SUMME"
 
     # bin/ und lib/ und die Lizenz. Nicht mit: examples/, include/ und die
     # Fortran/C-Schnittstelle - das braucht nur, wer gegen libmopac linkt.
     STAGE="$(mktemp -d "${TMPDIR:-/tmp}/molbau-mopac-stage-XXXXXX")"
-    trap 'rm -rf "$STAGE"; ssh -o ControlPath="$CTL" -O exit "${ACCOUNT}@${HOST}" 2>/dev/null || true' EXIT
+    aufraeumen_mit "$STAGE"
     tar xzf "$CACHE/$PAKET" -C "$STAGE"
     Q="$STAGE/mopac-${FASSUNG}-linux"
     mkdir -p "$STAGE/ziel"
     cp -R "$Q/bin" "$Q/lib" "$STAGE/ziel/"
     cp "$Q/LICENSE" "$STAGE/ziel/"
 
-    cat > "$STAGE/ziel/.htaccess" <<'HTA'
-# Hier liegt ein Programm, kein Webinhalt. Das Home ist auf www2 die
-# DocumentRoot, also waeren diese Dateien sonst abrufbar.
-<IfModule mod_authz_core.c>
-    Require all denied
-</IfModule>
-<IfModule !mod_authz_core.c>
-    Order allow,deny
-    Deny from all
-</IfModule>
-Options -Indexes -ExecCGI
-HTA
+    sperr_htaccess "$STAGE/ziel"
 
     say "Zu uebertragen:"
     ( cd "$STAGE/ziel" && find . -type f | sed 's|^\./|  |' | sort )
@@ -210,15 +167,7 @@ echo "  MOPAC rechnet auf diesem Rechner richtig."
 REMOTE
 
 say "Gegenprobe: ~/mopac darf nicht ausgeliefert werden"
-for weg in "mopac/bin/mopac" "mopac/lib/libmopac.so.2" "mopac/"; do
-    c="$(curl -sS -m 30 -o /dev/null -w '%{http_code}' \
-         "https://${HOST}/${SITE:+${SITE}/}${weg}" || echo 000)"
-    case "$c" in
-        403|404) printf '  %-34s %s  ok\n' "$weg" "$c" ;;
-        500)     printf '  %-34s %s  gesperrt, aber .htaccess wird nicht angenommen\n' "$weg" "$c" ;;
-        *)       printf '  %-34s %s  ABRUFBAR - sofort pruefen!\n' "$weg" "$c" >&2; exit 1 ;;
-    esac
-done
+nicht_abrufbar "$HOME_URL" "mopac/bin/mopac" "mopac/lib/libmopac.so.2" "mopac/" || exit 1
 
 say "Fertig."
 cat <<'ENDE'

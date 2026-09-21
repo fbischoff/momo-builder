@@ -47,11 +47,20 @@ test/pruefungen.js    die Prueffaelle selbst
 
 deploy/bra08/xtb_kern.py       der Rechenkern - Pruefung, Schleuse, xtb-Aufruf
 deploy/www2/xtb.cgi            ruft ihn als CGI auf, prueft das Passwort
-deploy/www2/xtb-installieren.sh  legt xtb ins Konto auf www2
 deploy/www2/deploy.sh          liefert Seite und Rechendienst aus
+deploy/www2/gemeinsam.sh       was alle drei www2-Skripte brauchen
+deploy/www2/xtb-installieren.sh    legt xtb ins Konto auf www2
+deploy/www2/mopac-installieren.sh  dasselbe fuer MOPAC (noch nicht angebunden)
+deploy/www2/passwort-setzen.py     schreibt die Passwortableitung, laeuft drueben
+deploy/www2/scan-pruefen.py        vermisst einen Scan Bild fuer Bild
 deploy/bra08/xtb-server.py     derselbe Kern als HTTPS-Dienst (Alternative)
 deploy/lokal/xtb-helfer.py     Helfer am eigenen Rechner, reicht nach bra08 durch
 ```
+
+`gemeinsam.sh` wird eingelesen, nicht gestartet: Konto einlesen, eine
+SSH-Verbindung offenhalten, ein Paket samt Pruefsumme holen, eine
+Sperr-`.htaccess` schreiben, von aussen nachmessen, dass etwas *nicht*
+abrufbar ist. Das stand dreimal da und war dreimal zu pflegen.
 
 Der Rechenkern liegt unter `deploy/bra08/` und wird von dort auch nach www2
 mitgenommen - eine Datei, nicht zwei Kopien: sonst driften Pruefungen,
@@ -255,9 +264,13 @@ Schlimmste, was ein Lehrwerkzeug ausgeben kann.
 Gemessen nach der Umstellung: fuenf von fuenf Laeufen ueber den Dienst
 richtig, je 0.1 bis 0.2 s.
 
-**Lokal nicht nachstellbar:** xtb 6.6.1 (macOS/arm64) schreibt ueberhaupt kein
-`xtbscan.log` - ein Fortran-Formatfehler in der Optimierer-Ausgabe. `--grad`
-laeuft dort normal. Scan-Fragen also immer auf bra08 pruefen.
+**Lokal nicht nachstellbar:** xtb 6.6.1 (macOS/arm64) hat einen
+Fortran-Formatfehler in der Ausgabe des Optimierers. Er schreibt kein
+`xtbscan.log`, und `--opt` bricht gleich nach dem ersten Zyklus mit Exit 2 ab -
+letzte Zeile im Protokoll ist `gradient norm`, die Zusammenfassung mit
+`TOTAL ENERGY` kommt nie. Nur `--grad` laeuft dort normal, Einzelpunkte sind
+also lokal pruefbar. Alles, was optimiert oder scannt, gehoert auf bra08 oder
+www2.
 
 ### Grenzen
 
@@ -297,7 +310,7 @@ Serverbeteiligung - und deshalb der einzige mit Passwort. Einzelheiten in
 python3 test/testlauf.py
 ```
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 130 Faelle:
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 132 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
 (Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo) und die

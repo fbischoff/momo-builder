@@ -1,17 +1,31 @@
 #!/usr/bin/env python3
 """Lokaler Rechenhelfer fuer den Molekuelbaukasten.
 
-Dasselbe wie xtb.cgi auf www2, nur auf dem eigenen Rechner: nimmt Auftraege
-vom Browser entgegen und reicht sie per SSH an bra08 weiter.
+Nimmt Auftraege vom Browser entgegen und reicht sie per SSH an bra08 weiter,
+wo xtb_kern.py sie ausfuehrt.
 
     python3 deploy/lokal/xtb-helfer.py
 
 Dann im Baukasten unter "Rechner" als Dienst http://127.0.0.1:8738/ eintragen.
 Voraussetzung ist ein SSH-Zugang zu bra08 ohne Passwortabfrage (Schluessel im
-Agenten oder in ~/.ssh).
+Agenten oder in ~/.ssh) und der Rechenkern drueben:
+
+    scp deploy/bra08/xtb_kern.py flbi@bra08.chemie.hu-berlin.de:~/bin/xtb-dienst
+    ssh flbi@bra08.chemie.hu-berlin.de chmod 755 '~/bin/xtb-dienst'
+
+Das ist eine Kopie und keine zweite Fassung - sie wird beim Aktualisieren
+mitgezogen, sonst rechnet der Helfer gegen einen Kern, den es hier nicht mehr
+gibt.
 
 Wozu das gut ist: damit laeuft der Baukasten samt xtb auch per Doppelklick,
-ohne www2 - und man sieht beim Entwickeln sofort, woran es haengt.
+ohne www2 - und man sieht beim Entwickeln sofort, woran es haengt. Der Weg
+ueber SSH ist hier unbedenklich, weil der Schluessel auf dem eigenen Rechner
+bleibt; auf einem geteilten Webserver waere er es nicht, und genau daran ist
+der erste Entwurf von xtb.cgi gescheitert.
+
+Auf dem Mac ist das nicht bloss bequem, sondern noetig: xtb 6.6.1 fuer
+macOS/arm64 bricht bei --opt ab und schreibt bei --scan kein xtbscan.log
+(Fortran-Formatfehler in der Optimierer-Ausgabe). Nur --grad laeuft dort.
 """
 
 import http.server, json, os, random, socketserver, subprocess, sys, threading, time

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """Rechenkern fuer den Molekuelbaukasten: Pruefung, Schleuse, xtb-Aufruf.
 
-Wird von zwei Seiten benutzt:
-  - als Skript ueber die Standardeingabe (so ruft der lokale Helfer es per SSH)
-  - als Modul von xtb-server.py, dem HTTPS-Dienst auf bra08
+Eine Datei, drei Aufrufer - und das ist Absicht. Zwei Kopien wuerden
+auseinanderdriften, und was dabei auseinanderdriftet, waeren ausgerechnet die
+Pruefungen, die Grenzen und die Zwangsfeder:
 
-Der urspruengliche Kopftext:
+  - als Modul von deploy/www2/xtb.cgi, dem CGI neben der Seite auf www2
+  - als Modul von deploy/bra08/xtb-server.py, dem HTTPS-Dienst auf bra08
+  - als Skript: Auftrag als JSON auf der Standardeingabe, Ergebnis als JSON
+    auf der Standardausgabe. So ruft der lokale Helfer ihn per SSH.
 
-Nimmt einen Auftrag als JSON auf der Standardeingabe entgegen, rechnet ihn mit
-xtb und gibt das Ergebnis als JSON aus. Mehr kann er nicht - und genau das ist
-der Sinn: der SSH-Schluessel, der ihn aufruft, traegt in authorized_keys ein
-erzwungenes Kommando
+Mehr als das kann er nicht, und genau das ist der Sinn. Wer ihn ueber SSH
+erreichbar macht, traegt ihn in authorized_keys als erzwungenes Kommando ein
 
-    command="/users/flbi/bin/xtb-dienst",no-pty,no-port-forwarding,...
+    command="~/bin/xtb-dienst",no-pty,no-port-forwarding,...
 
-und kann damit ausschliesslich dieses Skript starten. Selbst wenn der
-Webserver, der den Schluessel haelt, uebernommen wird, ist auf bra08 nichts
-weiter erreichbar als ein xtb-Lauf.
+und dann ist ueber diesen Schluessel nichts weiter erreichbar als ein
+xtb-Lauf - auch wenn die Gegenstelle uebernommen wird.
 
 Alles, was von aussen kommt, wird geprueft, bevor es eine Datei beruehrt.
 Nirgends laeuft Nutzereingabe durch eine Shell: xtb wird als Argumentliste
@@ -119,6 +119,8 @@ class Fehler(Exception):
 def platz_belegen():
     """Einen von PLAETZE Plaetzen belegen, notfalls darauf warten.
 
+    Liefert eine Funktion, die den Platz wieder freigibt.
+
     Die Sperre haengt an einer offenen Datei: endet der Prozess - auch
     unsanft - gibt das Betriebssystem sie von selbst wieder frei. Ein
     Zaehler in einer Datei koennte dagegen haengenbleiben.
@@ -127,25 +129,35 @@ def platz_belegen():
     von Sekunden, ein kurzer Stau loest sich schneller auf, als ein Nutzer
     einen zweiten Versuch tippen koennte.
     """
-    global SCHLEUSE
-    os.makedirs(SCHLEUSE, mode=0o700, exist_ok=True)
+    ort, eigener = SCHLEUSE, None
+    os.makedirs(ort, mode=0o700, exist_ok=True)
     # Liegt die Schleuse im gemeinsamen /tmp, kann ein anderer Nutzer des
     # Rechners den Namen vorbelegt haben. Dann ist sie unbrauchbar - aber
     # abweisen waere falsch: der Dienst soll rechnen, notfalls ohne Schleuse.
-    # Ein eigenes Verzeichnis je Auftrag heisst: kein Zaehler, kein Stau, nur
-    # der Schutz gegen eine Sperre, die einem Fremden gehoert.
-    if os.stat(SCHLEUSE).st_uid != os.geteuid():
-        SCHLEUSE = tempfile.mkdtemp(prefix="molbau-schleuse-")
+    # Ein eigenes Verzeichnis nur fuer diesen Auftrag heisst: kein Zaehler,
+    # kein Stau, nur der Schutz gegen eine Sperre, die einem Fremden gehoert.
+    # Es wird am Ende wieder weggeraeumt - sonst bliebe je Auftrag eines
+    # liegen, und das faellt erst auf, wenn /tmp voll ist.
+    if os.stat(ort).st_uid != os.geteuid():
+        ort = eigener = tempfile.mkdtemp(prefix="molbau-schleuse-")
+
+    def freigeben(f):
+        f.close()                       # gibt die Sperre frei
+        if eigener:
+            shutil.rmtree(eigener, ignore_errors=True)
+
     frist = time.time() + WARTEN_MAX
     while True:
         for i in range(PLAETZE):
-            f = open(os.path.join(SCHLEUSE, "platz%d" % i), "a+")
+            f = open(os.path.join(ort, "platz%d" % i), "a+")
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return f
+                return lambda: freigeben(f)
             except OSError:
                 f.close()
         if time.time() >= frist:
+            if eigener:
+                shutil.rmtree(eigener, ignore_errors=True)
             raise Fehler("Der Rechner ist ausgelastet (%d Plaetze belegt). "
                          "Bitte gleich noch einmal versuchen." % PLAETZE)
         time.sleep(0.25)
@@ -258,18 +270,38 @@ def wert_messen(typ, idx, v):
 
 
 def bilder_lesen(text, natome):
-    """Mehrbild-XYZ in [(energie, [[x,y,z], ...]), ...]."""
+    """Mehrbild-XYZ in [(energie, [[x,y,z], ...]), ...].
+
+    Der Rumpf darf abgeschnitten sein: xtb wird an der Wanduhr abgeraeumt,
+    und dann endet xtbscan.log mitten in einem Bild. Angefangene Bilder
+    werden verworfen, die vollstaendigen davor bleiben - ein halbes Bild
+    darf hier keinen Programmabbruch ausloesen.
+
+    natome ist die Atomzahl, die wir hingeschickt haben. Bilder mit einer
+    anderen fallen heraus: die Kopfzeile eines Bildes ist nur "eine Zahl
+    allein auf einer Zeile", und das trifft auch auf Zeilen zu, die gar
+    keine Bildgrenze sind. Ohne diese Schranke landet so etwas als Bild in
+    der Trajektorie, und die Symbolliste, die weiter unten je Atom
+    nachgeschlagen wird, ist dafuer zu kurz.
+    """
     z = text.split("\n")
+
+    def zeile(k):
+        return z[k] if 0 <= k < len(z) else ""
+
     raus, i = [], 0
     while i < len(z):
         if not z[i].strip().isdigit():
             i += 1
             continue
         n = int(z[i].strip())
-        m = re.search(r"energy:\s*(-?\d+\.\d+)", z[i + 1] or "")
+        if n != natome:
+            i += 1
+            continue
+        m = re.search(r"energy:\s*(-?\d+\.\d+)", zeile(i + 1))
         koord = []
         for a in range(n):
-            t = (z[i + 2 + a] or "").split()
+            t = zeile(i + 2 + a).split()
             if len(t) < 4:
                 break
             koord.append([float(t[1]), float(t[2]), float(t[3])])
@@ -279,16 +311,32 @@ def bilder_lesen(text, natome):
     return raus
 
 
+def lesen(pfad):
+    """Dateiinhalt, oder None wenn es die Datei nicht gibt.
+
+    xtb schreibt seine Ausgabedateien je nach Auftragsart - xtbopt.xyz nur
+    beim Optimieren, xtbscan.log nur beim Scan, wbo nur wenn es so weit kam.
+    "Gibt es nicht" ist hier also der Normalfall und kein Fehler.
+    """
+    try:
+        with open(pfad) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def schreiben(pfad, text):
+    with open(pfad, "w") as f:
+        f.write(text)
+
+
 def wbo_lesen(pfad):
     """Wiberg-Bindungsordnungen - xtb sagt damit selbst, was gebunden ist."""
     raus = []
-    try:
-        for zeile in open(pfad):
-            t = zeile.split()
-            if len(t) >= 3:
-                raus.append([int(t[0]), int(t[1]), round(float(t[2]), 4)])
-    except OSError:
-        pass
+    for zeile in (lesen(pfad) or "").splitlines():
+        t = zeile.split()
+        if len(t) >= 3:
+            raus.append([int(t[0]), int(t[1]), round(float(t[2]), 4)])
     return raus
 
 
@@ -321,7 +369,7 @@ def rechnen(auftrag):
                 "bis": zahl(s.get("bis"), "Scanende", -1e3, 1e3)}
 
     t_warte = time.time()
-    platz = platz_belegen()
+    freigeben = platz_belegen()
     gewartet = time.time() - t_warte
     d = tempfile.mkdtemp(prefix="molbau-")
     try:
@@ -335,12 +383,12 @@ def rechnen(auftrag):
 
         def einmal(geometrie, eingabe, modus, frist):
             """Ein xtb-Aufruf. Liefert (energie, neue Geometrie oder None)."""
-            open(os.path.join(d, "m.xyz"), "w").write(geometrie)
+            schreiben(os.path.join(d, "m.xyz"), geometrie)
             # Die Reihenfolge der Schalter ist xtb gleichgueltig; sie steht
             # so nur der Lesbarkeit halber.
             befehl = [XTB, "m.xyz", modus]
             if eingabe:
-                open(os.path.join(d, "in.inp"), "w").write(eingabe)
+                schreiben(os.path.join(d, "in.inp"), eingabe)
                 befehl += ["--input", "in.inp"]
             befehl += ["--gfn", "2", "--chrg", str(ladung), "--uhf", str(uhf)]
             lauf = subprocess.run(befehl, cwd=d, env=umgebung, capture_output=True,
@@ -349,9 +397,7 @@ def rechnen(auftrag):
             if not energien:
                 zeilen = [z for z in lauf.stdout.splitlines() if z.strip()][-8:]
                 raise Fehler("xtb ist gescheitert: " + " | ".join(zeilen)[-400:])
-            fertig = os.path.join(d, "xtbopt.xyz")
-            neu = open(fertig).read() if os.path.exists(fertig) else None
-            return float(energien[-1]), neu
+            return float(energien[-1]), lesen(os.path.join(d, "xtbopt.xyz"))
 
         ergebnis = {"ok": True, "art": art, "wartezeit": round(gewartet, 2)}
 
@@ -365,40 +411,36 @@ def rechnen(auftrag):
             # Systemen kann es wieder auftreten - und eine still falsche Kurve
             # ist das Schlimmste, was ein Lehrwerkzeug ausgeben kann.
             zname, zidx, _ = zwaenge[scan["nr"]]
+            eingabe = eingabe_bauen(zwaenge) + (
+                "$scan\n  %d: %.6f, %.6f, %d\n$end\n"
+                % (scan["nr"] + 1, scan["von"], scan["bis"], scan["punkte"]))
+            einmal(xyz, eingabe, "--opt", MAX_SEKUNDEN - (time.time() - t0))
 
-            def scan_versuch():
-                eingabe = eingabe_bauen(zwaenge) + (
-                    "$scan\n  %d: %.6f, %.6f, %d\n$end\n"
-                    % (scan["nr"] + 1, scan["von"], scan["bis"], scan["punkte"]))
-                e, _g = einmal(xyz, eingabe, "--opt",
-                               MAX_SEKUNDEN - (time.time() - t0))
-                log = os.path.join(d, "xtbscan.log")
-                if not os.path.exists(log):
-                    return None, None
-                bilder = bilder_lesen(open(log).read(), natome)
-                werte = [wert_messen(zname, zidx, k) for _e, k in bilder]
-                return bilder, werte
-
-            bilder, werte = scan_versuch()
+            bilder = bilder_lesen(lesen(os.path.join(d, "xtbscan.log")) or "", natome)
+            werte = [wert_messen(zname, zidx, k) for _e, k in bilder]
             if not werte or (max(werte) - min(werte)) <= 1e-3:
                 raise Fehler(
                     "Der Scan ist nicht von der Stelle gekommen: alle %d Punkte "
                     "liegen beim selben Wert. Die Zwangsfeder (%.1f) ist zu "
                     "schwach fuer die Barriere, gegen die sie zieht - ein "
                     "kleinerer Scanbereich oder eine steifere Feder hilft."
-                    % (len(werte) if werte else 0, FEDER))
+                    % (len(werte), FEDER))
 
+            # Die Elementsymbole einmal aus der hingeschickten Geometrie holen.
+            # xtbscan.log traegt sie zwar auch, aber die Reihenfolge der Atome
+            # ist unsere - sie muss es sein, sonst zeigt die Seite die
+            # zurueckkommenden Koordinaten den falschen Atomen zu.
+            symbole = [z.split()[0] for z in xyz.split("\n")[2:2 + natome]]
             ergebnis["trajektorie"] = "".join(
                 "%d\n energy: %.12f   ist: %.6f\n%s\n"
-                % (natome, e,
-                   wert_messen(zname, zidx, k),
+                % (natome, e, ist,
                    "\n".join("%-3s %16.10f %16.10f %16.10f"
-                              % (xyz.split("\n")[2 + n].split()[0], p[0], p[1], p[2])
-                              for n, p in enumerate(k)))
-                for e, k in bilder)
+                             % (symbole[n], q[0], q[1], q[2])
+                             for n, q in enumerate(k)))
+                for (e, k), ist in zip(bilder, werte))
             ergebnis["energie"] = bilder[-1][0]
             geo = os.path.join(d, "xtbopt.xyz")
-            ergebnis["geometrie"] = open(geo).read() if os.path.exists(geo) else None
+            ergebnis["geometrie"] = lesen(geo)
         else:
             eingabe = eingabe_bauen(zwaenge)
             e, neu_geo = einmal(xyz, eingabe, "--grad" if art == "sp" else "--opt",
@@ -412,7 +454,7 @@ def rechnen(auftrag):
         return ergebnis
     finally:
         shutil.rmtree(d, ignore_errors=True)
-        platz.close()          # gibt die Sperre frei
+        freigeben()
 
 
 def main():

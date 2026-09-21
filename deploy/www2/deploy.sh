@@ -24,20 +24,9 @@
 #
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-
-# Bereits gesetzte Umgebungsvariablen haben Vorrang (set -a exportiert das
-# Eingelesene, damit es auch Unterprozesse sehen).
-LOCAL_ENV="${MOLBAU_LOCAL_ENV:-$ROOT/deploy/deploy.local.env}"
-if [ -f "$LOCAL_ENV" ]; then
-    set -a; . "$LOCAL_ENV"; set +a
-fi
-
-ACCOUNT="${WWW2_ACCOUNT:-}"
-HOST="${WWW2_HOST:-www2.hu-berlin.de}"
+. "$(dirname "${BASH_SOURCE[0]}")/gemeinsam.sh"
 WEB_DIR="${WWW2_WEB_DIR:-molekuelbaukasten}"
-SITE="${WWW2_SITE-}"
-URL="${WWW2_URL:-https://${HOST}/${SITE:+${SITE}/}${WEB_DIR}/}"
+URL="${WWW2_URL:-${HOME_URL}${WEB_DIR}/}"
 
 STAGE_ONLY=0; CLEAN=0
 while [ $# -gt 0 ]; do
@@ -67,7 +56,6 @@ MSG
 fi
 
 cd "$ROOT"
-say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 # --- 1. Vor dem Hochladen pruefen -------------------------------------------
 # Eine kaputte Seite faellt hier auf und nicht erst im Hoersaal. Der Lauf
@@ -86,7 +74,7 @@ fi
 # Kopieren statt direkt rsyncen, damit .htaccess aus deploy/www2/ neben den
 # Anwendungsdateien landet und --clean einen definierten Soll-Stand hat.
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/molbau-XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
+aufraeumen_mit "$STAGE"
 
 mkdir -p "$STAGE/vendor" "$STAGE/beispiele"
 cp index.html            "$STAGE/"
@@ -109,9 +97,7 @@ if [ "$STAGE_ONLY" = 1 ]; then
 fi
 
 # --- 3. Hochladen ------------------------------------------------------------
-CTL="$(mktemp -u "${TMPDIR:-/tmp}/www2-ssh-XXXXXX")"
-SSH=(ssh -o ControlMaster=auto -o ControlPath="$CTL" -o ControlPersist=300)
-trap 'rm -rf "$STAGE"; ssh -o ControlPath="$CTL" -O exit "${ACCOUNT}@${HOST}" 2>/dev/null || true' EXIT
+ssh_verbindung ssh
 
 say "Hochladen nach ${ACCOUNT}@${HOST}:~/${WEB_DIR}/ ..."
 "${SSH[@]}" "${ACCOUNT}@${HOST}" "mkdir -p ~/${WEB_DIR}"
@@ -193,24 +179,14 @@ fi
 # liegt: die Ableitung soll nicht ins Netz, und die Punktdateisperre ist das
 # einzige, was zwischen ihr und der Welt steht.
 say "Gegenprobe: nicht abrufbar"
-for geheim in ".molbau-passwort-hash" ".molbau-passwort" ".ssh/authorized_keys"; do
-    c="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' \
-         "https://${HOST}/${SITE:+${SITE}/}${geheim}" || echo 000)"
-    case "$c" in
-        403|404) printf '  %-30s %s  ok\n' "$geheim" "$c" ;;
-        *)       printf '  %-30s %s  ABRUFBAR - sofort pruefen!\n' "$geheim" "$c" >&2; exit 1 ;;
-    esac
-done
+nicht_abrufbar "$HOME_URL" ".molbau-passwort-hash" ".molbau-passwort" ".ssh/authorized_keys" \
+    || exit 1
 
 # Der Rechenkern ist kein Geheimnis, aber auch kein Webinhalt - die .htaccess
 # sperrt ihn, und ob sie ueberhaupt ausgewertet wird, sieht man nur von aussen.
-kerncode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb_kern.py" || echo 000)"
-case "$kerncode" in
-    403|404) printf '  %-30s %s  ok\n' "xtb_kern.py" "$kerncode" ;;
-    *)       printf '  %-30s %s  wird als Quelltext ausgeliefert - <Files>-Block\n' \
-                    "xtb_kern.py" "$kerncode" >&2
-             echo "  in der .htaccess pruefen (AllowOverride?)." >&2 ;;
-esac
+# Kein Abbruchgrund: die Seite laeuft auch dann, es liegt nur Quelltext offen.
+nicht_abrufbar "$URL" "xtb_kern.py" \
+    || echo "  <Files>-Block in der .htaccess pruefen (AllowOverride?)." >&2
 
 # --- Rechendienst ----------------------------------------------------------
 cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"
