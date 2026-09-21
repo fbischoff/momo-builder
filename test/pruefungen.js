@@ -764,6 +764,16 @@ block("Oberflaeche", function () {
     pruef("Zwang mit falscher Atomzahl wird abgewiesen", geworfen,
           geworfen ? "Ausnahme mit klarer Meldung" : "still durchgelaufen");
 
+    // Messen hat die Rolle des frueheren Werkzeugs "Auswahl" mitbekommen: ein
+    // Klick auf die Bindung nimmt ihre beiden Atome, also den Abstand.
+    document.getElementById("wkzMessen").click();
+    var m0 = M._schirm(0), m1 = M._schirm(1);
+    klick({ x: m0.x*0.25 + m1.x*0.75, y: m0.y*0.25 + m1.y*0.75 });
+    var bids = M.auswahl().atome;
+    pruef("Messen: Klick auf die Bindung waehlt ihre beiden Atome",
+          bids.length === 2 && M.koord(bids) && M.koord(bids).typ === "abstand",
+          bids.length + " Atome, " + ((M.koord(bids) || {}).typ || "-"));
+
     // Verschieben: Klick auf eine Bindung waehlt das Fragment auf dieser Seite
     document.getElementById("wkzSchieben").click();
     var a0 = M._schirm(0), a1 = M._schirm(1);
@@ -773,6 +783,55 @@ block("Oberflaeche", function () {
           M.auswahl().atome.length + " Atome gewaehlt");
 
     document.getElementById("wkzZeichnen").click();
+});
+
+// ---- Elementwahl: das Periodensystem haengt am Zeichenwerkzeug ----
+block("Elementwahl", function () {
+    var wahl  = document.getElementById("elementWahl");
+    var knopf = document.getElementById("btnElement");
+    var feld  = document.getElementById("pseKlapp");
+
+    document.getElementById("wkzZeichnen").click();
+    pruef("im Zeichenwerkzeug steht der Elementknopf da", wahl.hidden === false,
+          wahl.hidden ? "verborgen" : "sichtbar");
+    pruef("das Periodensystem ist zunaechst zugeklappt", feld.hidden === true,
+          feld.hidden ? "zu" : "offen");
+
+    knopf.click();
+    var zellen = document.querySelectorAll("#pse .el").length;
+    pruef("der Knopf klappt das ganze Periodensystem auf",
+          feld.hidden === false && zellen === 118, zellen + " Zellen");
+
+    document.querySelector('#pse .el[data-z="8"]').click();
+    pruef("ein Klick waehlt das Element und schliesst das Feld gleich wieder",
+          feld.hidden === true &&
+          document.getElementById("elementName").textContent === "Sauerstoff (O)",
+          document.getElementById("elementName").textContent +
+          (feld.hidden ? ", zu" : ", offen"));
+
+    // Ein getipptes Symbol muss auf demselben Knopf landen: bei zugeklapptem
+    // Feld ist er die einzige Anzeige des gewaehlten Elements.
+    // Das "q" leert nur den Tipppuffer der vorigen Bloecke - sonst koennte der
+    // Rest daraus mit dem "n" ein Zweibuchstabensymbol bilden.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    pruef("ein getipptes Symbol steht ebenfalls auf dem Knopf",
+          document.getElementById("elementName").textContent === "Stickstoff (N)",
+          document.getElementById("elementName").textContent);
+
+    knopf.click();
+    document.getElementById("wkzMessen").click();
+    pruef("die uebrigen Werkzeuge nehmen Knopf und Feld mit",
+          wahl.hidden === true && feld.hidden === true,
+          "Knopf " + (wahl.hidden ? "weg" : "da") +
+          ", Feld " + (feld.hidden ? "zu" : "offen"));
+
+    document.getElementById("wkzZeichnen").click();
+    document.getElementById("btnElement").click();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    pruef("ein Klick daneben schliesst das Feld", feld.hidden === true,
+          feld.hidden ? "zu" : "offen");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
 });
 
 // ---- Diagramm ----

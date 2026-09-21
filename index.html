@@ -93,6 +93,27 @@ label.schalter { display: flex; align-items: center; gap: 5px; cursor: pointer; 
 .el .balken { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; }
 .el.gewaehlt { border-color: #1a1a1a; border-width: 2px; background: #fff7d6; }
 
+/* ---- Elementwahl: das Periodensystem klappt aus der Werkzeugleiste auf ---- */
+/* Ein Element braucht nur, wer zeichnet. Dauerhaft in der Seitenleiste nahm das
+   Periodensystem den Platz weg, den Messen, Zwang und Scan brauchen - und stand
+   in vier von fuenf Werkzeugen ohne Wirkung da. Neben dem Zeichnen-Knopf ist es
+   dort, wo es hingehoert, und der Knopf zeigt zugleich, was gewaehlt ist. */
+#elementWahl { position: relative; display: flex; align-items: center; gap: 4px; }
+#elementWahl[hidden] { display: none; }
+#btnElement { display: flex; align-items: center; gap: 7px; }
+#btnElement .probe {
+    width: 13px; height: 13px; border-radius: 50%; border: 1px solid #0003;
+    flex-shrink: 0;
+}
+#btnElement .pfeil { font-size: 11px; opacity: .6; }
+#pseKlapp {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 20;
+    width: 560px; max-width: calc(100vw - 24px);
+    background: #fff; border: 1px solid #c8c8c8; border-radius: 6px;
+    padding: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+}
+#pseKlapp[hidden] { display: none; }
+
 /* ---- Felder ---- */
 .feldzeile { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .feldzeile label { width: 110px; color: #55606b; }
@@ -216,12 +237,10 @@ details.block > summary:hover { color: #2c6fb5; }
 kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
       border-radius: 3px; padding: 1px 5px; font-size: .88em; font-family: inherit; }
 
-/* Schmale Fenster: Seitenleiste wandert unter die Ansicht. */
 /* Schmale Fenster und Tablets im Hochformat: die Seitenleiste wandert unter
-   die Ansicht. Dabei muss die Reihenfolge getauscht werden - stuende das
-   Periodensystem weiter oben, laegen "Optimieren" und die Export-Knoepfe
-   unterhalb des sichtbaren Bereichs und waeren nur durch Scrollen der Leiste
-   erreichbar. */
+   die Ansicht. Dabei wird "Geometrie" nach vorn geholt - stuende der Block an
+   seinem gewohnten Platz, laegen "Optimieren" und die Export-Knoepfe unterhalb
+   des sichtbaren Bereichs und waeren nur durch Scrollen der Leiste erreichbar. */
 @media (max-width: 960px) {
     #mitte { flex-direction: column; }
     #seitenleiste {
@@ -230,7 +249,6 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
     }
     #seitenleiste .block { order: 3; }
     #seitenleiste .block-geometrie { order: 1; }
-    #seitenleiste .block-pse { order: 2; }
 }
 </style>
 </head>
@@ -241,10 +259,21 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
         <span id="titel">Molekuelbaukasten</span>
         <div class="gruppe">
             <button class="wkz aktiv" id="wkzZeichnen" data-wkz="zeichnen">Zeichnen</button>
-            <button class="wkz" id="wkzAuswahl"  data-wkz="auswahl">Auswahl</button>
             <button class="wkz" id="wkzLoeschen" data-wkz="loeschen">Loeschen</button>
             <button class="wkz" id="wkzMessen"   data-wkz="messen">Messen</button>
             <button class="wkz" id="wkzSchieben" data-wkz="schieben">Verschieben</button>
+        </div>
+        <div id="elementWahl">
+            <div class="trenner"></div>
+            <button class="wkz" id="btnElement" aria-haspopup="true" aria-expanded="false"
+                    title="Periodensystem aufklappen - das Element fuers Zeichnen">
+                <span class="probe" id="elementProbe"></span>
+                <span id="elementName">Kohlenstoff (C)</span>
+                <span class="pfeil">&#9662;</span>
+            </button>
+            <div id="pseKlapp" hidden>
+                <div id="pse"></div>
+            </div>
         </div>
         <div class="trenner"></div>
         <label class="schalter"><input type="checkbox" id="autoH" checked> H-Autofill</label>
@@ -262,7 +291,7 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
         <div id="ansicht">
             <div id="etiketten"></div>
             <div id="leerhinweis">
-                Element rechts im Periodensystem waehlen,<br>
+                Element oben im Knopf <b>Element</b> waehlen,<br>
                 dann <b>in die Flaeche klicken</b> - das setzt ein Atom.<br>
                 <b>Von Atom zu Atom ziehen</b> macht eine Bindung.<br>
                 Ziehen im leeren Raum dreht die Ansicht.
@@ -284,9 +313,11 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     <tr><td><kbd>Leertaste</kbd></td><td>Optimierung starten / anhalten</td></tr>
                     <tr><td><kbd>Entf</kbd></td><td>ausgewaehltes Atom samt seiner Wasserstoffe loeschen</td></tr>
                     <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd></td><td>zurueck</td></tr>
-                    <tr><td><kbd>1</kbd> &hellip; <kbd>5</kbd></td><td>Werkzeug Zeichnen / Auswahl / Loeschen / Messen / Verschieben</td></tr>
+                    <tr><td><kbd>1</kbd> &hellip; <kbd>4</kbd></td><td>Werkzeug Zeichnen / Loeschen / Messen / Verschieben</td></tr>
+                    <tr><td>Knopf <b>Element</b></td><td>klappt das Periodensystem auf - nur im Werkzeug Zeichnen</td></tr>
                     <tr><td colspan="2" style="padding-top:10px"><b>Messen und Modellieren</b></td></tr>
                     <tr><td>Messen: 2 / 3 / 4 Atome</td><td>Abstand / Winkel / Diederwinkel</td></tr>
+                    <tr><td>Messen: Klick auf Bindung</td><td>waehlt ihre beiden Atome - also den Abstand</td></tr>
                     <tr><td>Wert eintragen, <b>Setzen</b></td><td>verstellt die Groesse, das Fragment wandert starr mit</td></tr>
                     <tr><td><b>Als Zwang uebernehmen</b></td><td>haelt die Groesse bei jeder Optimierung fest</td></tr>
                     <tr><td>Verschieben: Klick auf Bindung</td><td>waehlt das Fragment auf dieser Seite, Ziehen bewegt es</td></tr>
@@ -305,7 +336,8 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <summary>Messen</summary>
                 <p class="hinweis" id="messHinweis">
                     Werkzeug <b>Messen</b> waehlen und 2, 3 oder 4 Atome anklicken:
-                    Abstand, Winkel, Diederwinkel.
+                    Abstand, Winkel, Diederwinkel. Ein Klick auf eine Bindung
+                    nimmt ihre beiden Atome, ein Klick ins Leere leert die Auswahl.
                 </p>
                 <div id="messAuswahl" class="kettchen"></div>
                 <div class="feldzeile" id="messZeile" style="display:none">
@@ -387,11 +419,6 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     </div>
                 </div>
             </details>
-
-            <div class="block block-pse">
-                <h2>Periodensystem <span id="pseWahl" style="text-transform:none;letter-spacing:0;color:#1a1a1a"></span></h2>
-                <div id="pse"></div>
-            </div>
 
             <div class="block block-geometrie">
                 <h2>Geometrie</h2>
@@ -2908,7 +2935,15 @@ renderer.domElement.addEventListener("pointerup", function (ev) {
     if (werkzeug === "messen") {
         // Atome sammeln, nochmal antippen nimmt wieder heraus.
         if (tr && tr.typ === "atom") auswahlUmschalten(tr.id);
-        else if (!tr) auswahlLeeren();
+        // Ein Klick auf die Bindung nimmt ihre beiden Atome - das ist der
+        // Abstand, und es ist der letzte eigene Zug des frueheren Werkzeugs
+        // "Auswahl": etwas anklicken, um es zu meinen. Ein eigenes Werkzeug
+        // dafuer war einer zu viel, denn Messen waehlt ohnehin schon aus.
+        else if (tr && tr.typ === "bindung") {
+            var bm = molekuel.bindungen.filter(function (x) { return x.id === tr.id; })[0];
+            if (bm) { auswahl.atome = [bm.a, bm.b]; auswahl.bindung = null; }
+        }
+        else auswahlLeeren();
         auswahlZeigen();
         return;
     }
@@ -3170,7 +3205,7 @@ function pseAufbauen() {
         b.innerHTML = '<span class="ord">' + el.z + '</span>' +
                       '<span class="sym">' + el.symbol + '</span>' +
                       '<span class="balken" style="background:' + el.farbeHex + '"></span>';
-        b.addEventListener("click", function () { elementWaehlen(el.z); });
+        b.addEventListener("click", function () { elementWaehlen(el.z); pseKlappZu(); });
         wrap.appendChild(b);
         return b;
     }
@@ -3197,10 +3232,44 @@ function pseAufbauen() {
 function elementWaehlen(z) {
     gewaehltesElement = z;
     var el = ELEMENTE[z];
-    document.getElementById("pseWahl").textContent = "- " + el.name + " (" + el.symbol + ")";
+    // Der Knopf ist die einzige Anzeige des gewaehlten Elements, solange das
+    // Periodensystem zugeklappt ist - Name, Symbol und die Kugelfarbe aus dem
+    // 3D-Bild gehoeren deshalb alle drei darauf.
+    document.getElementById("elementName").textContent = el.name + " (" + el.symbol + ")";
+    document.getElementById("elementProbe").style.background = el.farbeHex;
     Array.prototype.forEach.call(document.querySelectorAll("#pse .el"), function (b) {
         b.classList.toggle("gewaehlt", parseInt(b.dataset.z, 10) === z);
     });
+}
+
+// Das Periodensystem haengt als Klappfeld unter dem Knopf. Es schliesst sich
+// nach der Wahl von selbst: wer ein Element gewaehlt hat, will als naechstes
+// in die Flaeche klicken, und ein offenes Feld deckt genau die zu.
+function pseKlappZu() {
+    var k = document.getElementById("pseKlapp");
+    if (!k || k.hidden) return;
+    k.hidden = true;
+    var b = document.getElementById("btnElement");
+    b.classList.remove("aktiv");
+    b.setAttribute("aria-expanded", "false");
+}
+
+function pseKlappUm() {
+    var k = document.getElementById("pseKlapp");
+    if (!k.hidden) { pseKlappZu(); return; }
+    k.hidden = false;
+    var b = document.getElementById("btnElement");
+    b.classList.add("aktiv");
+    b.setAttribute("aria-expanded", "true");
+}
+
+// Sichtbar nur im Zeichenwerkzeug: in den uebrigen vier hat das gewaehlte
+// Element keine Wirkung, und ein Knopf ohne Wirkung ist eine Einladung zum
+// Missverstaendnis.
+function elementWahlZeigen() {
+    var zeichnet = (werkzeug === "zeichnen");
+    document.getElementById("elementWahl").hidden = !zeichnet;
+    if (!zeichnet) pseKlappZu();
 }
 
 // =====================================================================
@@ -4350,6 +4419,7 @@ Array.prototype.forEach.call(document.querySelectorAll(".wkz[data-wkz]"), functi
         // Beim Wechsel auf ein Bauwerkzeug ist eine Mehrfachauswahl sinnlos.
         if (werkzeug !== "messen" && werkzeug !== "schieben") auswahlLeeren();
         if (werkzeug === "messen") document.getElementById("abschnittMessen").open = true;
+        elementWahlZeigen();
         auswahlZeigen();
     });
 });
@@ -4374,6 +4444,15 @@ an("btnLeeren", "click", function () {
     auswahlLeeren();
     szeneAufbauen(); statusAktualisieren();
 });
+an("btnElement", "click", pseKlappUm);
+// Ein Klick irgendwo sonst schliesst das Feld - auch der in die Zeichenflaeche,
+// der ja meist schon der naechste Arbeitsschritt ist. pointerdown statt click,
+// damit es zu ist, bevor der Strahl auf die Szene trifft.
+document.addEventListener("pointerdown", function (ev) {
+    var w = document.getElementById("elementWahl");
+    if (w && !w.contains(ev.target)) pseKlappZu();
+});
+
 an("btnHilfe", "click", function () { document.getElementById("hilfe").classList.add("offen"); });
 an("btnHilfeZu", "click", function () { document.getElementById("hilfe").classList.remove("offen"); });
 
@@ -4564,7 +4643,11 @@ window.addEventListener("keydown", function (ev) {
         if (ev.shiftKey) redo(); else undo();
         return;
     }
-    if (ev.key === "Escape") { document.getElementById("hilfe").classList.remove("offen"); return; }
+    if (ev.key === "Escape") {
+        pseKlappZu();
+        document.getElementById("hilfe").classList.remove("offen");
+        return;
+    }
     if (ev.key === " ") {
         ev.preventDefault();
         if (laeuft) optimierungStoppen("Angehalten"); else optimierungStarten();
@@ -4589,9 +4672,9 @@ window.addEventListener("keydown", function (ev) {
             return;
         }
     }
-    if (ev.key >= "1" && ev.key <= "5") {
-        var k = { "1": "wkzZeichnen", "2": "wkzAuswahl", "3": "wkzLoeschen",
-                  "4": "wkzMessen", "5": "wkzSchieben" }[ev.key];
+    if (ev.key >= "1" && ev.key <= "4") {
+        var k = { "1": "wkzZeichnen", "2": "wkzLoeschen",
+                  "3": "wkzMessen", "4": "wkzSchieben" }[ev.key];
         if (k) { document.getElementById(k).click(); return; }
     }
     if (/^[a-zA-Z]$/.test(ev.key)) {
@@ -4635,6 +4718,7 @@ if (location.protocol === "http:" || location.protocol === "https:") {
 pseAufbauen();
 zwangListeZeichnen();
 elementWaehlen(6);
+elementWahlZeigen();
 ansichtAnpassen();
 kameraSetzen();
 szeneAufbauen();

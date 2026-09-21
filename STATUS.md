@@ -12,7 +12,8 @@ keine Wartung.
 - Klick auf ein Atom macht daraus das im Periodensystem gewaehlte Element -
   die Bindungen bleiben stehen, die Wasserstoffe werden nachgezogen
 - Rechtsklick loescht ein Atom (samt seiner Wasserstoffe) oder eine Bindung
-- Periodensystem mit allen 118 Elementen als Elementwahl
+- Periodensystem mit allen 118 Elementen als Elementwahl - es klappt aus
+  dem Knopf in der Werkzeugleiste auf, und nur solange **Zeichnen** aktiv ist
 - Wasserstoff-Autofill, der auch ueberzaehlige H wieder wegnimmt
 - Geometrieoptimierung mit einem vereinfachten UFF-Kraftfeld, sichtbar laufend
 - XYZ laden (auch per Drag and Drop) und speichern
@@ -23,7 +24,8 @@ keine Wartung.
 Und als Modellierwerkzeug:
 
 - **Messen**: 2, 3 oder 4 Atome anklicken gibt Abstand, Winkel oder
-  Diederwinkel - mit Etikett im Bild und in der Reihenfolge des Anklickens
+  Diederwinkel - mit Etikett im Bild und in der Reihenfolge des Anklickens;
+  ein Klick auf eine Bindung nimmt ihre beiden Atome
 - **Verstellen**: Wert eintragen, das Fragment jenseits der Bindung wandert
   starr mit; oder das Fragment mit der Maus ziehen
 - **Zwangsbedingungen**: eine oder mehrere Groessen werden bei der Optimierung
@@ -425,7 +427,9 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | **`touch-action: none` auf der Leinwand** | Ohne das deutet Safari jede Beruehrung als Scrollen oder Zoomen und bricht die Zeigerfolge mit `pointercancel` ab. Es kommt dann nie ein `pointerup` an - auf dem iPad liess sich deshalb kein einziges Atom setzen. |
 | **Zugschwelle haengt am Zeigertyp** | Vier Pixel sind fuer die Maus richtig und fuer den Finger unbrauchbar: ein Antippen wackelt regelmaessig um zehn Pixel und mehr, galt damit als Ziehen und drehte nur die Ansicht. Finger bekommen 14 px, die Maus behaelt 4. |
 | **`pointercancel` wird beantwortet** | Safari bricht Zeigerfolgen von sich aus ab (Systemgeste, Mitteilung, Anruf). Ohne Empfaenger bliebe `maus.unten` haengen und die Flaeche reagierte bis zum Neuladen nicht mehr. |
-| **Im Hochformat steht die Geometrie ueber dem Periodensystem** | Gestapelt laegen "Optimieren" und die Export-Knoepfe sonst unterhalb des sichtbaren Bereichs der Leiste und waeren nur durch Scrollen erreichbar. |
+| **Im Hochformat steht die Geometrie oben** | Gestapelt laegen "Optimieren" und die Export-Knoepfe sonst unterhalb des sichtbaren Bereichs der Leiste und waeren nur durch Scrollen erreichbar. |
+| **Das Periodensystem haengt am Zeichenwerkzeug, nicht an der Seitenleiste** | Ein Element braucht nur, wer zeichnet. Dauerhaft in der Leiste nahm es den Platz weg, den Messen, Zwang und Scan brauchen, und stand in drei von vier Werkzeugen ohne Wirkung da. Der Knopf traegt Name, Symbol und die Kugelfarbe - zugeklappt ist er die einzige Anzeige dessen, was gewaehlt ist, auch fuer ein getipptes Symbol. |
+| **Kein eigenes Werkzeug "Auswahl"** | Es konnte nichts, was Messen nicht ohnehin kann: anklicken, was man meint. Uebrig blieb der Klick auf eine Bindung, und der waehlt im Messen jetzt ihre beiden Atome - also den Abstand. Ein Werkzeug weniger heisst auch: die Ziffern 1 bis 4 statt 1 bis 5. |
 | **Zwang: Konvergenztest auf dem *projizierten* Gradienten** | Die Zwangskraft ist am Ziel legitim von null verschieden. Wer `max\|g\|` statt `max\|g_t\|` prueft, bekommt eine Optimierung, die nur an der Schrittgrenze endet. |
 | **Zwang: Projektion vor der FIRE-Mischung, Geschwindigkeit mitprojizieren** | Leistungstest, Mischrichtung und MD-Stoss muessen denselben projizierten Gradienten sehen. Und eine Geschwindigkeitskomponente laengs der Bedingung raeumt SHAKE jeden Schritt weg: FIRE zaehlte sonst Schritte hoch, die nie stattfanden, `dt` wuechse, und der erste tangentiale Schritt flaege aus dem Bild. |
 | **Winkelbedingungen laufen im Kosinus** | Die Umrechnung `dtheta/dcos = -1/sin` wird damit nie gebildet, 0 und 180 Grad sind analytisch harmlos. Die Toleranz muss dafuer mitgewandelt werden (`max(sin(theta), 0.05) * tol`), und die Eingabe ist auf 0.5 bis 179.5 Grad begrenzt - dort ist die Bedingung wirklich rangdefizient. |
