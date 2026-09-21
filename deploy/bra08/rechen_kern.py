@@ -23,7 +23,7 @@ Nirgends laeuft Nutzereingabe durch eine Shell: xtb wird als Argumentliste
 gestartet, die Eingabedateien werden aus geprueften Zahlen zusammengesetzt.
 """
 
-import fcntl, json, math, os, re, shutil, subprocess, sys, tempfile, time
+import fcntl, json, math, os, pwd, re, shutil, subprocess, sys, tempfile, time
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 
@@ -79,7 +79,31 @@ def methoden():
     return {"gfn2": bool(XTB), "pm6": bool(MOPAC)}
 
 
-def programm_laeuft(pfad, umgebung=None):
+def suchbericht(versucht):
+    """Zu jedem durchsuchten Pfad, was dort vorliegt.
+
+    "nicht gefunden" allein ist keine Auskunft: es unterscheidet nicht
+    zwischen "das Programm ist nicht installiert", "es liegt woanders" und
+    "der Webserverbenutzer kommt in das Verzeichnis nicht hinein". Das sind
+    drei verschiedene naechste Schritte, und genau an dieser Unterscheidung
+    hing schon die Einrichtung der Passwortdatei (siehe xtb.cgi).
+    """
+    teile = []
+    for pfad in versucht:
+        ordner = os.path.dirname(pfad)
+        if os.path.isfile(pfad):
+            lage = "da" if os.access(pfad, os.X_OK) else "da, aber nicht ausfuehrbar"
+        elif not os.path.isdir(ordner):
+            lage = "Ordner fehlt"
+        elif not os.access(ordner, os.X_OK | os.R_OK):
+            lage = "Ordner nicht betretbar"
+        else:
+            lage = "nicht vorhanden"
+        teile.append("%s (%s)" % (pfad, lage))
+    return " | ".join(teile)
+
+
+def programm_laeuft(pfad, umgebung=None, versucht=None):
     """(laeuft, Fassung oder Grund) - startet das Programm ueberhaupt?
 
     Gefunden und ausfuehrbar heisst nicht lauffaehig: auf einem Mac mit
@@ -94,7 +118,10 @@ def programm_laeuft(pfad, umgebung=None):
     koennen, statt bei jedem Auftrag aufs Neue zu scheitern.
     """
     if not pfad:
-        return False, "nicht gefunden"
+        # Die Suchpfade mitliefern, wenn der Aufrufer sie hat: ohne sie kann
+        # niemand entscheiden, ob das Programm fehlt oder nur woanders liegt.
+        return False, ("nicht gefunden - gesucht wurde: " + suchbericht(versucht)
+                       if versucht else "nicht gefunden")
     try:
         lauf = subprocess.run([pfad, "--version"], capture_output=True, text=True,
                               timeout=20, cwd=tempfile.gettempdir(),
@@ -121,8 +148,18 @@ def methoden_geprueft():
     nicht laeuft: ein Auswahleintrag, der erst beim Rechnen zugibt, dass er
     nichts kann, ist schlimmer als einer, der von vornherein fehlt.
     """
-    return {"gfn2": programm_laeuft(XTB, {"XTBPATH": XTBPATH or ""}),
-            "pm6":  programm_laeuft(MOPAC)}
+    raus = {}
+    for schluessel, pfad, umgebung, versucht, skript in (
+            ("gfn2", XTB, {"XTBPATH": XTBPATH or ""}, XTB_VERSUCHT, "xtb"),
+            ("pm6", MOPAC, None, MOPAC_VERSUCHT, "mopac")):
+        laeuft, text = programm_laeuft(pfad, umgebung, versucht)
+        if not laeuft and not pfad:
+            # Den naechsten Schritt gleich mitliefern. Wer diese Meldung im
+            # Browser liest, sitzt sonst vor einer Pfadliste und weiss nicht,
+            # was er damit anfangen soll.
+            text += ". Einrichten mit deploy/www2/%s-installieren.sh" % skript
+        raus[schluessel] = (laeuft, text)
+    return raus
 
 
 MAX_ATOME    = 100          # darueber wird es fuer einen Webdienst zu teuer
@@ -647,8 +684,8 @@ def rechnen(auftrag):
         # ausfuehren" zu unterscheiden.
         name, versucht = (("xtb", XTB_VERSUCHT) if methode == "gfn2"
                           else ("MOPAC", MOPAC_VERSUCHT))
-        raise Fehler("%s ist auf diesem Rechner nicht ausfuehrbar zu finden. "
-                     "Gesucht wurde: %s" % (name, ", ".join(versucht)))
+        raise Fehler("%s ist auf diesem Rechner nicht zu finden. Gesucht "
+                     "wurde: %s" % (name, suchbericht(versucht)))
 
     xyz = atome_pruefen(auftrag.get("atome"))
     natome = int(xyz.split("\n", 1)[0])
@@ -985,7 +1022,57 @@ def scan_pruefen(werte, ursache):
                      "hilft." % (len(werte), ursache))
 
 
+def auskunft():
+    """Was dieser Rechner kann, als Text fuer Menschen.
+
+        python3 rechen_kern.py --auskunft
+
+    Gedacht fuer die Fehlersuche auf dem Server: ueber ssh aufgerufen sagt
+    es, welche Programme da sind, ob sie starten und wo gesucht wurde. Das
+    ist dieselbe Auskunft, die die Seite beim Verbindungstest bekommt - nur
+    ohne Passwort, ohne Webserver und ohne Browser dazwischen.
+
+    Achtung: als eigenes Konto aufgerufen sieht es anders aus als aus dem
+    CGI heraus, denn das laeuft als Webserverbenutzer und hat ein anderes
+    Heimatverzeichnis. Was hier gefunden wird, muss dort noch betretbar sein.
+    """
+    print("Rechenkern des Molekuelbaukastens")
+    try:
+        wer = pwd.getpwuid(os.geteuid()).pw_name
+    except Exception:
+        wer = "?"
+    # Der Benutzer ist die erste Frage bei der Fehlersuche auf www2: das CGI
+    # laeuft als 'webserv', nicht unter dem eigenen Konto, und sieht deshalb
+    # ein anderes Heimatverzeichnis als dieser Aufruf ueber ssh.
+    print("  Benutzer:          %s (uid %d)" % (wer, os.geteuid()))
+    print("  Diese Datei:       %s" % os.path.abspath(__file__))
+    print("  Heimatverzeichnis: %s" % os.path.expanduser("~"))
+    print("  Schleuse:          %s" % SCHLEUSE)
+    print("  Grenzen:           %d Atome, %d s, %d Scanpunkte, %d Plaetze x %d Kerne"
+          % (MAX_ATOME, MAX_SEKUNDEN, MAX_PUNKTE, PLAETZE, KERNE))
+    for schluessel, name, pfad, versucht in (
+            ("gfn2", "GFN2-xTB (xtb)", XTB, XTB_VERSUCHT),
+            ("pm6", "PM6 (MOPAC)", MOPAC, MOPAC_VERSUCHT)):
+        print()
+        print("  %s" % name)
+        laeuft, text = methoden_geprueft()[schluessel]
+        if pfad:
+            print("    gefunden:  %s" % pfad)
+            print("    laeuft:    %s" % ("ja - " + (text or "Fassung unbekannt")
+                                         if laeuft else "NEIN - " + text))
+        else:
+            print("    NICHT GEFUNDEN")
+        for teil in suchbericht(versucht).split(" | "):
+            print("      %s" % teil)
+        if not pfad:
+            print("    Einrichten mit deploy/www2/%s-installieren.sh"
+                  % ("xtb" if schluessel == "gfn2" else "mopac"))
+
+
 def main():
+    if "--auskunft" in sys.argv[1:]:
+        auskunft()
+        return
     try:
         roh = sys.stdin.read(4_000_000)      # Deckel gegen aufgeblasene Anfragen
         auftrag = json.loads(roh or "{}")

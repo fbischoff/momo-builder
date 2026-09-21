@@ -212,10 +212,40 @@ case "$cgicode" in
          echo "      deploy/www2/xtb-installieren.sh --passwort" >&2 ;;
     403) echo "  xtb.cgi: HTTP 403 - meist fehlendes Ausfuehrungsrecht." >&2 ;;
     500) echo "  xtb.cgi: HTTP 500 - CGI defekt (Shebang? Zeilenenden?)." >&2 ;;
-    503) echo "  xtb.cgi: HTTP 503 - auf dem Server fehlt xtb:" >&2
+    503) echo "  xtb.cgi: HTTP 503 - auf dem Server ist kein Rechenprogramm:" >&2
          echo "      deploy/www2/xtb-installieren.sh" >&2 ;;
     *)   echo "  xtb.cgi: HTTP $cgicode" ;;
 esac
+
+# --- Welche Methoden der Dienst wirklich anbietet ---------------------------
+# Nur mit Passwort zu haben, also nur wenn eines in MOLBAU_DIENST_PASSWORT
+# steht. Ohne diese Zeilen merkt man erst im Browser, dass PM6 drueben fehlt -
+# und dann steht dort "nicht gefunden" ohne die Pfade, die es erklaeren.
+if [ -n "${MOLBAU_DIENST_PASSWORT:-}" ]; then
+    kopf="X-Molbau-Passwort: $(printf '%s' "$MOLBAU_DIENST_PASSWORT" | base64)"
+    antwort="$(curl -sS -m 30 -H "$kopf" "${URL}xtb.cgi" || echo '')"
+    if [ -n "$antwort" ]; then
+        printf '%s' "$antwort" | python3 -c '
+import json, sys
+try:
+    j = json.load(sys.stdin)
+except ValueError:
+    print("  Methoden: keine gueltige Antwort"); raise SystemExit
+if not j.get("ok"):
+    print("  Methoden: " + str(j.get("fehler"))[:200]); raise SystemExit
+fass, grund = j.get("fassungen", {}), j.get("gruende", {})
+for m, da in sorted(j.get("methoden", {}).items()):
+    if da:
+        print("  %-5s ok   %s" % (m, fass.get(m, "Fassung unbekannt")))
+    else:
+        print("  %-5s FEHLT" % m)
+        for teil in str(grund.get(m, "ohne Begruendung")).split(" | "):
+            print("          %s" % teil)
+'
+    fi
+else
+    echo "  Methoden nicht abgefragt - dafuer MOLBAU_DIENST_PASSWORT setzen."
+fi
 
 xyzcode="$(hole -o /dev/null -w '%{http_code}' "${URL}beispiele/wasser.xyz" || echo 000)"
 [ "$xyzcode" = 200 ] && echo "  beispiele/ ok." \

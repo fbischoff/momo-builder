@@ -3726,8 +3726,13 @@ function dienstMeldung() {
         // gefunden" und "gefunden, startet aber nicht" fuehren zu ganz
         // verschiedenen naechsten Schritten.
         var g = (rechner.gruende || {})[rechner.art];
+        // Den ganzen Grund zeigen, auch wenn er lang ist: er nennt die
+        // durchsuchten Pfade und zu jedem, was dort vorliegt. "Nicht
+        // gefunden" allein unterscheidet nicht zwischen "nicht installiert",
+        // "liegt woanders" und "der Webserverbenutzer kommt nicht hinein" -
+        // und das sind drei verschiedene naechste Schritte.
         return "Dienst erreichbar, aber " + methodenName() +
-               " laeuft dort nicht" + (g ? " (" + g + ")." : ".");
+               " laeuft dort nicht." + (g ? " " + g : "");
     }
     var f = (rechner.fassungen || {})[rechner.art];
     return "Dienst erreichbar" + (f ? " (" + f + ")." : ".");
