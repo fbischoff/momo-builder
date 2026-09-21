@@ -2,7 +2,7 @@
 """Lokaler Rechenhelfer fuer den Molekuelbaukasten.
 
 Nimmt Auftraege vom Browser entgegen und reicht sie per SSH an bra08 weiter,
-wo xtb_kern.py sie ausfuehrt.
+wo rechen_kern.py sie ausfuehrt.
 
     python3 deploy/lokal/xtb-helfer.py
 
@@ -10,7 +10,7 @@ Dann im Baukasten unter "Rechner" als Dienst http://127.0.0.1:8738/ eintragen.
 Voraussetzung ist ein SSH-Zugang zu bra08 ohne Passwortabfrage (Schluessel im
 Agenten oder in ~/.ssh) und der Rechenkern drueben:
 
-    scp deploy/bra08/xtb_kern.py flbi@bra08.chemie.hu-berlin.de:~/bin/xtb-dienst
+    scp deploy/bra08/rechen_kern.py flbi@bra08.chemie.hu-berlin.de:~/bin/xtb-dienst
     ssh flbi@bra08.chemie.hu-berlin.de chmod 755 '~/bin/xtb-dienst'
 
 Das ist eine Kopie und keine zweite Fassung - sie wird beim Aktualisieren

@@ -26,10 +26,15 @@ Options -Indexes
 Options +ExecCGI
 AddHandler cgi-script .cgi
 
-# xtb_kern.py ist ein Modul, kein Webinhalt. Ohne diese Sperre liefert Apache
-# den Quelltext des Rechenkerns als Klartext aus - kein Geheimnis, aber auch
-# nichts, was auf einer Kursseite herumliegen muss. deploy.sh misst nach.
-<Files "xtb_kern.py">
+# rechen_kern.py ist ein Modul, kein Webinhalt. Ohne diese Sperre liefert
+# Apache den Quelltext des Rechenkerns als Klartext aus - kein Geheimnis, aber
+# auch nichts, was auf einer Kursseite herumliegen muss. deploy.sh misst nach.
+#
+# Ueber die Endung und nicht ueber den Namen: der Kern hiess einmal
+# xtb_kern.py, und eine alte Kopie kann auf dem Server liegengeblieben sein -
+# deploy.sh raeumt nur mit --clean auf. Eine Namensliste waere genau das,
+# woran so etwas vorbeirutscht.
+<FilesMatch "\.py$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -37,7 +42,7 @@ AddHandler cgi-script .cgi
         Order allow,deny
         Deny from all
     </IfModule>
-</Files>
+</FilesMatch>
 
 # Das Passwort kommt NICHT im Authorization-Header an. Apache entfernt ihn,
 # bevor ein CGI ihn sieht - absichtlich, damit ein CGI nicht an fremde

@@ -15,7 +15,7 @@ Studierende (beliebiges Netz)      www2.hu-berlin.de
 |   ~/molekuelbaukasten/vendor/...    |    |
 |   ~/molekuelbaukasten/beispiele/... |    |
 |   ~/molekuelbaukasten/xtb.cgi ------|----+--> ~/xtb/bin/xtb
-|   ~/molekuelbaukasten/xtb_kern.py   |         (GFN2-xTB, im Konto)
+|   ~/molekuelbaukasten/rechen_kern.py   |         (GFN2-xTB, im Konto)
 +-------------------------------------+    |
                                            |
    das Zeichnen und das Kraftfeld ---------+
@@ -50,7 +50,7 @@ ausliefert. Hier ist es weniger, aber nicht mehr nichts:
 - **Kein Sperrverzeichnis, aber zwei Sperren.** Dass das Home die
   DocumentRoot ist, faellt an zwei Stellen ins Gewicht: `~/xtb/` bekommt eine
   `.htaccess`, die jeden Abruf verbietet (sonst laegen dort 63 MB Programm als
-  Download unter HU-Adresse), und `xtb_kern.py` wird ebenso gesperrt. Beides
+  Download unter HU-Adresse), und `rechen_kern.py` wird ebenso gesperrt. Beides
   misst `deploy.sh` von aussen nach.
 - **nichts neu zu starten.** Ein CGI ist kein Dienst: Apache startet es je
   Anfrage. Es gibt keinen Prozess, der haengenbleiben koennte.
@@ -101,7 +101,7 @@ Wert - eine Pruefsumme, die aus derselben Quelle stammt wie die Datei, prueft
 nichts. Danach rechnet es drueben Wasser und einen Ethen-Diederscan und
 prueft, ob der Scan sich ueberhaupt bewegt hat. Das ist der eigentliche Test:
 ein Scan mit zu schwacher Zwangsfeder liefert n-mal dieselbe Geometrie, ohne
-Fehler und mit Exit 0 (Einzelheiten bei `FEDER` in `xtb_kern.py`).
+Fehler und mit Exit 0 (Einzelheiten bei `FEDER` in `rechen_kern.py`).
 
 ### Das Passwort
 
@@ -175,7 +175,8 @@ deploy/www2/mopac-installieren.sh --nur-test  # nur den Testlauf drueben
 ```
 
 MOPAC 23.2.5, Apache-2.0, landet in `~/mopac/` und belegt 26 MB. Es ist
-**nicht** noetig - der Baukasten ruft es bisher gar nicht auf. Es liegt dort
+**nicht** noetig - ohne MOPAC bleibt PM6 in der Methodenliste als "auf dem
+Server nicht eingerichtet" stehen, und GFN2-xTB rechnet weiter. Es liegt dort
 fuer den einen Fall, den xtb nicht kann: eine kleine CI (`OPEN(2,2) C.I.=2`,
 Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
 Beta-Orbitalen samt `<S**2>`. Alles, was unterwegs ein Diradikal wird, braucht
@@ -193,6 +194,34 @@ drueben nach, bevor es etwas hochlaedt.
 im Skript ist der beim ersten Holen gemessene. Er schuetzt gegen eine spaeter
 veraenderte Datei, nicht gegen ein von Anfang an untergeschobenes Paket - bei
 xtb ist die Lage besser, dort kommt die Summe aus der Veroeffentlichung.
+
+### Was PM6 im Baukasten anders macht
+
+| | GFN2-xTB | PM6 |
+|---|---|---|
+| Energie | Gesamtenergie in Hartree | Bildungsenthalpie in kcal/mol |
+| Zwangsbedingungen | bis zu 10, federnd | genau eine, hart |
+| offenschaliger Singulett | nein | `BIRADICAL`, als Haken in der Oberflaeche |
+| Bindungsordnungen | Wiberg, kommen mit | keine |
+
+Die Energien der beiden sind **nicht** vergleichbar: eine Gesamtenergie und
+eine Bildungsenthalpie sind verschiedene Groessen, nicht dieselbe in anderen
+Einheiten. Differenzen auf einer Kurve sind vergleichbar, Absolutwerte nicht.
+Die Einheit kommt deshalb in jeder Antwort des Dienstes mit und steht nicht
+in der Seite fest.
+
+**Nur eine Bedingung, und warum.** xtb nimmt Zwangsbedingungen als eigenen
+Block neben der kartesischen Geometrie entgegen und haelt sie federnd. MOPAC
+kann das nicht: es haelt fest, was in der Eingabe *vorkommt*, und eine
+kartesische Eingabe enthaelt keinen Diederwinkel. Der Dienst baut deshalb je
+Bedingung eine Z-Matrix, in der die gesuchte Groesse ausdruecklich ein
+Eintrag ist - die Atome der Bedingung stehen darin zuerst, und zwar
+rueckwaerts. Zwei Bedingungen lassen sich nicht beide an den Anfang derselben
+Reihenfolge stellen; wer mehrere braucht, nimmt GFN2-xTB.
+
+Eine Bedingung, die ueber ein gestrecktes Stueck laeuft (ein Diederwinkel um
+eine Dreifachbindung herum), wird abgewiesen statt gerechnet. Dort ist sie
+nicht definiert, und das Ergebnis waere nicht falsch, sondern beliebig.
 
 Der Testlauf prueft nicht "startet es", sondern rechnet drei Bildungsenthalpien
 und vergleicht sie mit hier gemessenen Werten (Abweichung > 0.5 kcal/mol bricht
@@ -232,7 +261,7 @@ Danach misst es von aussen nach:
 | `vendor/three.min.js` 200 und > 100 kB | die haeufigste Art, das kaputtzumachen: three.js nicht mit hochgeladen. Die Seite laedt dann, aber die 3D-Flaeche bleibt leer. |
 | `beispiele/wasser.xyz` 200 | nur ein Hinweis, nicht kritisch |
 | `.molbau-passwort-hash` 403/404 | die Punktdateisperre ist das einzige, was die Ableitung vom Netz trennt |
-| `xtb_kern.py` 403/404 | ohne die `<Files>`-Sperre liefert Apache den Rechenkern als Klartext aus |
+| `rechen_kern.py` 403/404 | ohne die `<Files>`-Sperre liefert Apache den Rechenkern als Klartext aus |
 | `xtb.cgi` 401 **ohne** `WWW-Authenticate` | mit dem Header oeffnet der Browser seinen eigenen Anmeldedialog, und die Seite kann nichts dazu sagen |
 | `xtb.cgi` nicht 503 | 503 heisst: xtb fehlt auf dem Server |
 

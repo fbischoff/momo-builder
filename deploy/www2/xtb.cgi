@@ -22,7 +22,7 @@ Der Preis: gerechnet wird auf einem Webserver, der zwanzig anderen
 Einrichtungen gehoert. Deshalb stehen die Grenzen weiter unten deutlich enger
 als auf bra08 - ein Auftrag, zwei Plaetze, ein Thread, eine Minute.
 
-Geprueft wird der Auftrag im Rechenkern (xtb_kern.py, dieselbe Datei wie auf
+Geprueft wird der Auftrag im Rechenkern (rechen_kern.py, dieselbe Datei wie auf
 bra08): nirgends laeuft Nutzereingabe durch eine Shell, xtb wird als
 Argumentliste gestartet, die Eingabedateien werden aus geprueften Zahlen
 zusammengesetzt.
@@ -129,10 +129,10 @@ def kern_laden():
     Ueber den Pfad statt ueber den Modulnamen: das CGI liegt nicht auf dem
     Python-Suchpfad, und PYTHONPATH laesst sich hier niemand setzen.
     """
-    pfad = os.path.join(HIER, "xtb_kern.py")
+    pfad = os.path.join(HIER, "rechen_kern.py")
     if not os.path.exists(pfad):
         raise FehlenderKern(pfad)
-    spec = importlib.util.spec_from_file_location("xtb_kern", pfad)
+    spec = importlib.util.spec_from_file_location("rechen_kern", pfad)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -283,29 +283,38 @@ def anmeldung_pruefen():
     return None
 
 
-def fassung(kern):
-    """'xtb 6.7.1' oder None. Nur fuer die Auskunft an die Seite.
+def fassung(programm, umgebung=None):
+    """'xtb 6.7.1' bzw. 'MOPAC 23.2.5' - oder None.
 
-    Der Aufruf kostet den Start eines 63-MB-Programms, also ein paar
-    Zehntelsekunden - vertretbar fuer einen Knopf, der einmal gedrueckt wird,
-    und die einzige Angabe, mit der man aus dem Browser heraus sieht, dass
-    drueben wirklich gerechnet werden kann.
+    Der Aufruf kostet einen Programmstart, also ein paar Zehntelsekunden -
+    vertretbar fuer einen Knopf, der einmal gedrueckt wird, und die einzige
+    Angabe, mit der man aus dem Browser heraus sieht, dass drueben wirklich
+    gerechnet werden kann.
+
+    MOPAC ohne Argumente schreibt seinen Kopf und wartet nicht; xtb braucht
+    --version. Beide werden mit einer Frist gestartet, damit ein haengendes
+    Programm nicht den Verbindungstest der Seite blockiert.
     """
+    if not programm:
+        return None
     try:
         # Nicht im Webverzeichnis ausfuehren: dort hat der Webserverbenutzer
         # ohnehin kein Schreibrecht, und ein Programm, das im ausgelieferten
         # Verzeichnis arbeitet, ist eine Angewohnheit, die man sich nicht
         # zulegen sollte.
-        lauf = subprocess.run([kern.XTB, "--version"], capture_output=True,
+        lauf = subprocess.run([programm, "--version"], capture_output=True,
                               text=True, timeout=20, cwd=tempfile.gettempdir(),
-                              env=dict(os.environ, XTBPATH=kern.XTBPATH))
+                              env=dict(os.environ, **(umgebung or {})))
     except Exception:
         return None
-    # xtb schreibt seinen Kopf mit Uebersetzungsdatum und Baurechner; hier
+    text = lauf.stdout + lauf.stderr
+    # Beide schreiben einen Kopf mit Uebersetzungsdatum und Baurechner; hier
     # interessiert nur die Fassung, sie steht in der Antwort der Seite.
-    m = re.search(r"xtb\s+version\s+([0-9][\w.]*)",
-                  lauf.stdout + lauf.stderr, re.I)
-    return "xtb " + m.group(1) if m else None
+    m = re.search(r"xtb\s+version\s+([0-9][\w.]*)", text, re.I)
+    if m:
+        return "xtb " + m.group(1)
+    m = re.search(r"MOPAC\s+(?:version\s+)?v?([0-9][\w.]*)", text, re.I)
+    return "MOPAC " + m.group(1) if m else None
 
 
 def main():
@@ -326,7 +335,7 @@ def main():
     try:
         kern = kern_laden()
     except FehlenderKern as e:
-        # deploy.sh nimmt xtb_kern.py mit hoch. Fehlt er, ist die Seite von
+        # deploy.sh nimmt rechen_kern.py mit hoch. Fehlt er, ist die Seite von
         # Hand kopiert worden - eine Auskunft, die man nur bekommt, wenn sie
         # hier steht.
         antworten({"ok": False,
@@ -336,19 +345,31 @@ def main():
                   "503 Service Unavailable")
         return
 
-    if not kern.XTB:
+    # Erst abweisen, wenn *kein* Programm da ist. Fehlt nur eines, soll das
+    # andere weiterrechnen - und welche Methode fehlt, sagt der Kern beim
+    # Auftrag selbst, samt der Pfade, unter denen er gesucht hat.
+    if not any(kern.methoden().values()):
         antworten({"ok": False,
-                   "fehler": "Auf dem Webserver ist kein ausfuehrbares xtb zu "
-                             "finden. Gesucht wurde: "
-                             + ", ".join(kern.XTB_VERSUCHT)
-                             + ". Einrichten mit deploy/www2/xtb-installieren.sh"},
+                   "fehler": "Auf dem Webserver ist weder xtb noch MOPAC "
+                             "ausfuehrbar zu finden. Gesucht wurde: "
+                             + ", ".join(kern.XTB_VERSUCHT + kern.MOPAC_VERSUCHT)
+                             + ". Einrichten mit deploy/www2/xtb-installieren.sh "
+                               "bzw. mopac-installieren.sh"},
                   "503 Service Unavailable")
         return
 
-    # GET dient nur dazu, dass die Seite merkt, ob der Dienst ueberhaupt da ist.
+    # GET dient nur dazu, dass die Seite merkt, ob der Dienst ueberhaupt da ist -
+    # und welche Methoden dieser Rechner hat. Die Seite blendet aus, was fehlt:
+    # ein Auswahleintrag, der erst beim Rechnen zugibt, dass er nichts kann,
+    # ist schlimmer als gar keiner.
     if art == "GET":
+        da = kern.methoden()
+        namen = {"gfn2": fassung(kern.XTB, {"XTBPATH": kern.XTBPATH or ""}),
+                 "pm6":  fassung(kern.MOPAC)}
         antworten({"ok": True, "dienst": "bereit",
-                   "ziel": fassung(kern) or "xtb auf dem Webserver",
+                   "ziel": namen.get("gfn2") or namen.get("pm6") or "Rechendienst",
+                   "methoden": da,
+                   "fassungen": {m: namen[m] for m in da if da[m]},
                    "grenzen": {"atome": kern.MAX_ATOME,
                                "sekunden": kern.MAX_SEKUNDEN,
                                "punkte": kern.MAX_PUNKTE}})

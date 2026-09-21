@@ -141,7 +141,7 @@ fi
 # --- 6. Testlauf drueben -----------------------------------------------------
 # Nicht "laeuft es an", sondern: rechnet es richtig, und wie lange braucht es.
 # Der Diederscan ist dabei der eigentliche Test - er ist der einzige Auftrag,
-# der schweigend Unsinn liefern kann (siehe FEDER in xtb_kern.py), und der
+# der schweigend Unsinn liefern kann (siehe FEDER in rechen_kern.py), und der
 # lokale macOS-Bau schreibt sein xtbscan.log ueberhaupt nicht.
 say "Testlauf auf ${HOST}"
 "${SSH[@]}" "${ACCOUNT}@${HOST}" bash -s <<'REMOTE'
@@ -242,7 +242,7 @@ nicht_abrufbar "$HOME_URL" "xtb/bin/xtb" "xtb/share/xtb/param_gfn2-xtb.txt" "xtb
 if [ "$NUR_TEST" = 0 ]; then
     passwort_setzen
     say "Fertig."
-    echo "Jetzt die Seite ausliefern, damit xtb.cgi und xtb_kern.py hinueberkommen:"
+    echo "Jetzt die Seite ausliefern, damit xtb.cgi und rechen_kern.py hinueberkommen:"
     echo "    deploy/www2/deploy.sh"
 else
     say "Fertig (--nur-test)."

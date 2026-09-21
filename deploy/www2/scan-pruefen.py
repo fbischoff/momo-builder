@@ -21,7 +21,7 @@ C-H-Abstand ausserhalb von 0.95 bis 1.25 A auf, und eine vertauschte
 Atomreihenfolge faellt als abweichende Elementfolge auf. Beides sieht man an
 einer Kurve nicht - die bleibt glatt, waehrend die Struktur Unsinn ist.
 
-Die Einleseschleife ist Zeile fuer Zeile dieselbe wie in xtb_kern.py und in
+Die Einleseschleife ist Zeile fuer Zeile dieselbe wie in rechen_kern.py und in
 der Seite. Absicht: haette sie einen Versatz, muesste er sich hier zeigen.
 """
 import math, os, re, subprocess, sys, tempfile
@@ -59,7 +59,7 @@ def dieder(p):
     return math.degrees(math.atan2(dot(cross(n1, n2), [x / nb for x in b2]), dot(n1, n2)))
 
 def bilder_lesen(text):
-    """Genau die Schleife aus xtb_kern.bilder_lesen."""
+    """Genau die Schleife aus rechen_kern.bilder_lesen."""
     z = text.split("\n")
     raus, i = [], 0
     while i < len(z):

@@ -31,10 +31,10 @@ def kern_laden():
     Ueber den Pfad statt ueber den Modulnamen: das Skript soll aus jedem
     Verzeichnis heraus startbar sein, ohne dass jemand PYTHONPATH setzt.
     """
-    pfad = os.path.join(HIER, "xtb_kern.py")
+    pfad = os.path.join(HIER, "rechen_kern.py")
     if not os.path.exists(pfad):
         raise SystemExit("Rechenkern fehlt: " + pfad)
-    spec = importlib.util.spec_from_file_location("xtb_kern", pfad)
+    spec = importlib.util.spec_from_file_location("rechen_kern", pfad)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m

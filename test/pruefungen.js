@@ -958,11 +958,81 @@ block("Kurvenpunkte", function () {
     document.getElementById("schublade").open = false;
 });
 
-// ---- Anbindung des xtb-Rechendienstes ----
+// ---- Methodenwahl ----
+// Kraftfeld, GFN2-xTB und PM6 teilen sich dieselben Knoepfe. Was der Dienst
+// bekommt, entscheidet allein die Auswahl - und genau das wird hier geprueft,
+// weil ein Auftrag mit der falschen Methode nicht scheitert, sondern eine
+// andere richtige Antwort liefert.
+block("Methodenwahl", function () {
+    var aus = document.getElementById("rechnerArt");
+    function waehle(wert) {
+        aus.value = wert;
+        aus.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+
+    waehle("kraftfeld");
+    pruef("Kraftfeld blendet die Dienstfelder aus",
+          document.getElementById("dienstFelder").style.display === "none" &&
+          document.getElementById("btnOpt").textContent === "Optimieren",
+          "Knopf: " + document.getElementById("btnOpt").textContent);
+
+    waehle("gfn2");
+    var a = M._auftragKopf("opt");
+    pruef("GFN2 schickt methode=gfn2", a.methode === "gfn2" && !a.biradikal,
+          JSON.stringify({ methode: a.methode, biradikal: !!a.biradikal }));
+    pruef("die Dienstfelder erscheinen, das Diradikal nicht",
+          document.getElementById("dienstFelder").style.display === "block" &&
+          document.getElementById("pm6Felder").style.display === "none",
+          "Knopf: " + document.getElementById("btnOpt").textContent);
+
+    waehle("pm6");
+    pruef("PM6 blendet das Diradikalfeld ein",
+          document.getElementById("pm6Felder").style.display === "flex" &&
+          /PM6/.test(document.getElementById("btnOpt").textContent),
+          "Knopf: " + document.getElementById("btnOpt").textContent);
+    a = M._auftragKopf("opt");
+    pruef("PM6 schickt methode=pm6", a.methode === "pm6" && !a.biradikal,
+          JSON.stringify({ methode: a.methode }));
+
+    // BIRADICAL ist der offenschalige Singulett - eine Multiplizitaet
+    // daneben waere ein Widerspruch, und der Dienst weist ihn ab. Die Seite
+    // schickt ihn deshalb gar nicht erst.
+    document.getElementById("multiplizitaet").value = "3";
+    document.getElementById("pm6Biradikal").checked = true;
+    a = M._auftragKopf("sp");
+    pruef("Diradikal setzt die ungepaarten Elektronen zurueck",
+          a.biradikal === true && a.uhf === 0,
+          "biradikal=" + a.biradikal + ", uhf=" + a.uhf);
+    document.getElementById("pm6Biradikal").checked = false;
+    a = M._auftragKopf("sp");
+    pruef("ohne Diradikal zaehlt die Multiplizitaet wieder",
+          !a.biradikal && a.uhf === 2, "uhf=" + a.uhf);
+    document.getElementById("multiplizitaet").value = "1";
+
+    // Was der Dienst nicht hat, soll in der Liste stehen - nicht erst beim
+    // Druecken herauskommen.
+    M._rechner().koennen = { gfn2: true, pm6: false };
+    M._methodenListeAuffrischen();
+    pruef("fehlende Methode wird in der Liste benannt",
+          /nicht eingerichtet/.test(aus.options[2].textContent) &&
+          !/nicht eingerichtet/.test(aus.options[1].textContent),
+          aus.options[2].textContent);
+    M._rechner().koennen = null;
+    M._methodenListeAuffrischen();
+    pruef("ohne Auskunft wird nichts behauptet",
+          !/nicht eingerichtet/.test(aus.options[2].textContent),
+          aus.options[2].textContent);
+
+    waehle("kraftfeld");
+});
+
+// ---- Anbindung des Rechendienstes ----
 // Geprueft wird ohne Netz: das Zerlegen der Antwort und das Verpacken in die
-// Gestalt, die Kurve und Tabelle erwarten. Der Weg ueber SSH laesst sich hier
-// nicht nachstellen, das Verarbeiten der Antwort dafuer vollstaendig.
-block("xtb-Anbindung", function () {
+// Gestalt, die Kurve und Tabelle erwarten. Der Dienst selbst laesst sich hier
+// nicht nachstellen, das Verarbeiten der Antwort dafuer vollstaendig - und
+// das ist die Seite, die beide Methoden gemeinsam haben.
+block("Rechendienst-Anbindung", function () {
     var TRAJ =
         "6\n energy: -6.271260191204 xtb: 6.7.1\n" +
         "C  0.000000  0.000000  0.000000\n" +
@@ -982,9 +1052,9 @@ block("xtb-Anbindung", function () {
     var b = M._trajektorieLesen(TRAJ);
     pruef("Trajektorie wird in Bilder zerlegt", b.length === 2, b.length + " Bilder");
     pruef("Energien werden gelesen",
-          Math.abs(b[0].Eh + 6.271260191204) < 1e-12 &&
-          Math.abs(b[1].Eh + 6.2314) < 1e-12,
-          b[0].Eh + " / " + b[1].Eh);
+          Math.abs(b[0].E0 + 6.271260191204) < 1e-12 &&
+          Math.abs(b[1].E0 + 6.2314) < 1e-12,
+          b[0].E0 + " / " + b[1].E0);
     pruef("Koordinaten werden gelesen",
           b[0].pos.length === 18 && Math.abs(b[0].pos[3] - 1.3162) < 1e-5,
           "C2 bei x = " + b[0].pos[3].toFixed(4));
@@ -1001,7 +1071,8 @@ block("xtb-Anbindung", function () {
     zw.length = 0;
     zw.push({ typ: "dieder", ids: [id[2], id[0], id[1], id[4]], wert: 0 });
 
-    var sc = M._xtbScanVerpacken({ trajektorie: TRAJ, sekunden: 0.1 }, 0, 0, 90);
+    var sc = M._dienstScanVerpacken({ trajektorie: TRAJ, sekunden: 0.1, einheit: "Eh" },
+                                 0, 0, 90);
     pruef("Scan wird verpackt", sc.punkte.length === 2 && sc.posBilder.length === 2,
           sc.punkte.length + " Punkte");
     pruef("Energien relativ zum Minimum, in kcal/mol",
@@ -1009,8 +1080,8 @@ block("xtb-Anbindung", function () {
           Math.abs(sc.punkte[1].E - 25.0128) < 0.01,
           sc.punkte[0].E.toFixed(4) + " / " + sc.punkte[1].E.toFixed(4));
     pruef("absolute Energie bleibt erhalten",
-          Math.abs(sc.punkte[0].Eh + 6.271260191204) < 1e-12,
-          sc.punkte[0].Eh.toFixed(8) + " Eh");
+          Math.abs(sc.punkte[0].Eabs + 6.271260191204) < 1e-12,
+          sc.punkte[0].Eabs.toFixed(8) + " Eh");
     // Der Ist-Wert wird aus der Geometrie gemessen, nicht vom Sollwert kopiert
     pruef("Ist-Wert kommt aus der Geometrie",
           Math.abs(sc.punkte[0].ist) < 0.01 && Math.abs(Math.abs(sc.punkte[1].ist) - 90) < 0.01,
@@ -1033,6 +1104,26 @@ block("xtb-Anbindung", function () {
           sc.alsTrajektorie().split("\n").filter(function (z) {
               return z.trim() === "6"; }).length === 2,
           "ok");
+
+    // --- PM6 liefert kcal/mol, nicht Hartree ---
+    // Der Unterschied ist der Faktor 627.5. Wer ihn auch auf eine MOPAC-Antwort
+    // anwendet, bekommt eine Barriere, die um mehr als zwei Zehnerpotenzen
+    // danebenliegt - und einer Kurve sieht man das nicht an, sie hat dieselbe
+    // Form. Deshalb kommt die Einheit aus der Antwort und steht nicht im Code.
+    var TRAJ_PM6 = TRAJ.replace(/energy: -6\.271260191204/, "energy: 15.708940000000")
+                       .replace(/energy: -6\.231400000000/, "energy: 43.721150000000");
+    var scP = M._dienstScanVerpacken(
+        { trajektorie: TRAJ_PM6, sekunden: 0.1, einheit: "kcal/mol" }, 0, 0, 90);
+    pruef("kcal/mol wird nicht noch einmal umgerechnet",
+          Math.abs(scP.punkte[1].E - 28.01221) < 1e-4,
+          "Barriere " + scP.punkte[1].E.toFixed(5) + " kcal/mol (roh 43.72115 - 15.70894)");
+    pruef("die Einheit steht am Scan und im CSV",
+          scP.einheit === "kcal/mol" && /E_absolut_kcal_pro_mol/.test(scP.alsCsv()),
+          scP.einheit + " | " + scP.alsCsv().split("\n")[1]);
+    pruef("ohne Angabe bleibt es bei Hartree",
+          Math.abs(M._dienstScanVerpacken({ trajektorie: TRAJ, sekunden: 0.1 }, 0, 0, 90)
+                    .punkte[1].E - 25.0128) < 0.01,
+          "Voreinstellung Eh");
 
     // --- Geometrie uebernehmen erhaelt die Topologie ---
     M.laden("6\n\nC 0 0 0\nC 1.33 0 0\nH -0.564 0.921 0\nH -0.564 -0.921 0\n" +

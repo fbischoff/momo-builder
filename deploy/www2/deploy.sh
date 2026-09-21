@@ -8,7 +8,7 @@
 #     deploy/www2/deploy.sh --clean       # zusaetzlich verwaiste Dateien loeschen
 #
 # Uebertragen werden die Seite selbst und der Rechendienst: xtb.cgi mit dem
-# Rechenkern xtb_kern.py daneben. Das Programm xtb gehoert nicht dazu - es
+# Rechenkern rechen_kern.py daneben. Das Programm xtb gehoert nicht dazu - es
 # liegt in ~/xtb/ und wird einmalig mit deploy/www2/xtb-installieren.sh
 # eingerichtet. Ohne xtb laeuft die Seite trotzdem, nur eben mit Kraftfeld
 # statt GFN2-xTB; das ist der Normalfall beim Doppelklick auf index.html.
@@ -60,14 +60,20 @@ cd "$ROOT"
 # --- 1. Vor dem Hochladen pruefen -------------------------------------------
 # Eine kaputte Seite faellt hier auf und nicht erst im Hoersaal. Der Lauf
 # braucht Chrome; fehlt er, wird nur gewarnt statt abgebrochen.
+say "Pruefungen ..."
+# Der Rechenkern zuerst: er braucht keinen Browser, und er prueft das, was
+# drueben laeuft. Gerechnet wird dabei nur, wenn xtb oder MOPAC hier liegen.
+if ! python3 test/kern_pruefen.py | tail -2; then
+    echo "  Pruefungen des Rechenkerns fehlgeschlagen - nicht hochgeladen." >&2
+    exit 1
+fi
 if [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
-    say "Pruefungen ..."
     if ! python3 test/testlauf.py | tail -3; then
-        echo "  Pruefungen fehlgeschlagen - nicht hochgeladen." >&2
+        echo "  Pruefungen der Seite fehlgeschlagen - nicht hochgeladen." >&2
         exit 1
     fi
 else
-    echo "Chrome nicht gefunden, Pruefungen uebersprungen." >&2
+    echo "  Chrome nicht gefunden, Pruefungen der Seite uebersprungen." >&2
 fi
 
 # --- 2. Zielstruktur zusammenstellen ----------------------------------------
@@ -85,7 +91,7 @@ cp deploy/www2/xtb.cgi    "$STAGE/"
 # Der Rechenkern liegt unter deploy/bra08/ und wird von hier aus mitgenommen,
 # statt eine zweite Kopie zu pflegen: bra08 und www2 rechnen mit derselben
 # Datei, sonst driften Pruefungen, Grenzen und die Zwangsfeder auseinander.
-cp deploy/bra08/xtb_kern.py "$STAGE/"
+cp deploy/bra08/rechen_kern.py "$STAGE/"
 
 say "Zu uebertragen:"
 ( cd "$STAGE" && find . -type f | sed 's|^\./|  |' | sort )
@@ -114,7 +120,7 @@ fi
 
 # --- 4. Rechte ---------------------------------------------------------------
 # Verzeichnisse 755, Dateien 644. Ausfuehrbar muss nur xtb.cgi sein;
-# xtb_kern.py wird importiert, nicht gestartet. Das Home selbst gehoert
+# rechen_kern.py wird importiert, nicht gestartet. Das Home selbst gehoert
 # root:webserv und wird nicht angefasst.
 say "Rechte ..."
 "${SSH[@]}" "${ACCOUNT}@${HOST}" env WEB_DIR="${WEB_DIR}" bash -s <<'REMOTE'
@@ -185,8 +191,11 @@ nicht_abrufbar "$HOME_URL" ".molbau-passwort-hash" ".molbau-passwort" ".ssh/auth
 # Der Rechenkern ist kein Geheimnis, aber auch kein Webinhalt - die .htaccess
 # sperrt ihn, und ob sie ueberhaupt ausgewertet wird, sieht man nur von aussen.
 # Kein Abbruchgrund: die Seite laeuft auch dann, es liegt nur Quelltext offen.
-nicht_abrufbar "$URL" "xtb_kern.py" \
-    || echo "  <Files>-Block in der .htaccess pruefen (AllowOverride?)." >&2
+# xtb_kern.py steht mit auf der Liste: so hiess der Kern frueher, und eine
+# alte Kopie kann drueben liegengeblieben sein (deploy.sh raeumt nur mit
+# --clean auf). Die .htaccess sperrt inzwischen jede .py-Datei.
+nicht_abrufbar "$URL" "rechen_kern.py" "xtb_kern.py" \
+    || echo "  <FilesMatch>-Block in der .htaccess pruefen (AllowOverride?)." >&2
 
 # --- Rechendienst ----------------------------------------------------------
 cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"

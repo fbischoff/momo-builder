@@ -42,10 +42,11 @@ Und als Modellierwerkzeug:
 index.html            alles: Markup, <style>, ein inline <script>
 vendor/three.min.js   three.js r149 (UMD), 608 kB, mit eingecheckt
 beispiele/*.xyz       vier fertige Molekuele
-test/testlauf.py      Pruefungen, laufen in Chrome ohne Fenster
+test/testlauf.py      Pruefungen der Seite, laufen in Chrome ohne Fenster
 test/pruefungen.js    die Prueffaelle selbst
+test/kern_pruefen.py  Pruefungen des Rechenkerns, ohne Browser und ohne Netz
 
-deploy/bra08/xtb_kern.py       der Rechenkern - Pruefung, Schleuse, xtb-Aufruf
+deploy/bra08/rechen_kern.py     der Rechenkern - Pruefung, Schleuse, xtb und MOPAC
 deploy/www2/xtb.cgi            ruft ihn als CGI auf, prueft das Passwort
 deploy/www2/deploy.sh          liefert Seite und Rechendienst aus
 deploy/www2/gemeinsam.sh       was alle drei www2-Skripte brauchen
@@ -74,10 +75,11 @@ Zum Ausliefern die beiden Dateien `index.html` und `vendor/three.min.js`
 zusammen auf den Webserver kopieren, Verzeichnisstruktur beibehalten - oder
 `deploy/www2/deploy.sh` benutzen (siehe unten).
 
-## Rechnen mit GFN2-xTB auf www2
+## Rechnen auf www2: GFN2-xTB und PM6
 
-Das Kraftfeld bleibt Voreinstellung und laeuft im Browser. Zuschaltbar ist
-**GFN2-xTB** - fuer alles, was ein Kraftfeld prinzipiell nicht kann. Der
+Das Kraftfeld bleibt Voreinstellung und laeuft im Browser. Zuschaltbar sind
+**GFN2-xTB** und **PM6** - fuer alles, was ein Kraftfeld prinzipiell nicht
+kann. Der
 Anlass war ein Ethen-Scan ueber den Diederwinkel: die C=C muss sich beim
 Verdrillen verlaengern, weil die pi-Bindung bricht. Im Kraftfeld ist die
 Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
@@ -132,7 +134,7 @@ Geblieben ist die Erkenntnis selbst, und sie bestimmt zwei Entscheidungen:
   fuer alle CGIs dieses Servers - also darf dort nichts stehen, was jemandem
   nuetzt. Eine Ableitung nuetzt niemandem, und ein anderswo benutztes Passwort
   bleibt anderswo sicher.
-- **`~/xtb` und `xtb_kern.py` bekommen eine Abrufsperre.** Das Home ist die
+- **`~/xtb` und `rechen_kern.py` bekommen eine Abrufsperre.** Das Home ist die
   DocumentRoot; ohne die `.htaccess` laegen dort 63 MB Programm und der
   Quelltext des Rechenkerns als Download unter HU-Adresse. `deploy.sh` misst
   das bei jedem Lauf von aussen nach - eine `.htaccess`, die `AllowOverride`
@@ -166,13 +168,54 @@ Zertifikat, das jeder Browser einmal von Hand bestaetigen muss, und es ist
 ungeprueft, ob bra08:8443 von ausserhalb des HU-Netzes ueberhaupt erreichbar
 ist (gemessen wurde nur von 141.20.72.81, also von innen).
 
-### MOPAC als zweites Programm
+### PM6 als zweite Methode
 
 `deploy/www2/mopac-installieren.sh` legt MOPAC 23.2.5 (Apache-2.0, 26 MB) nach
-`~/mopac/` auf www2. Der Baukasten **ruft es noch nicht auf** - es liegt dort
-fuer den einen Fall, den xtb nicht abdeckt: eine kleine CI (`OPEN(2,2) C.I.=2`,
+`~/mopac/` auf www2; unter "Rechner" steht PM6 dann neben GFN2-xTB zur Wahl.
+Es deckt den Fall ab, den xtb nicht kann: eine kleine CI (`OPEN(2,2) C.I.=2`,
 Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
 Beta-Orbitalen samt `<S**2>`.
+
+Der Dienst sagt beim Verbindungstest, welche Methoden der Rechner hat; was
+fehlt, steht in der Auswahl als "auf dem Server nicht eingerichtet". Ein
+Eintrag, der erst beim Drucken zugibt, dass er nichts kann, ist schlimmer als
+einer, der von vornherein als fehlend dasteht.
+
+| | GFN2-xTB | PM6 |
+|---|---|---|
+| Energie | Gesamtenergie in Hartree | Bildungsenthalpie in kcal/mol |
+| Zwangsbedingungen | bis zu 10, federnd | genau eine, hart |
+| offenschaliger Singulett | nein | `BIRADICAL`, als Haken |
+| Bindungsordnungen | Wiberg | keine |
+
+Die **Absolutwerte der beiden sind nicht vergleichbar** - eine Gesamtenergie
+und eine Bildungsenthalpie sind verschiedene Groessen, nicht dieselbe in
+anderen Einheiten. Differenzen auf einer Kurve sind es. Die Einheit kommt
+deshalb in jeder Antwort mit; stuende sie in der Seite fest, waere eine
+PM6-Barriere um den Faktor 627.5 zu gross, und der Kurve saehe man das nicht
+an (dagegen gibt es eine Pruefung).
+
+**Warum PM6 nur eine Bedingung haelt.** xtb nimmt Bedingungen als eigenen
+Block neben der kartesischen Geometrie und haelt sie federnd. MOPAC haelt
+fest, was in der Eingabe *vorkommt* - und eine kartesische Eingabe enthaelt
+keinen Diederwinkel. Der Rechenkern baut deshalb eine Z-Matrix, in der die
+gesuchte Groesse ausdruecklich ein Eintrag ist: die Atome der Bedingung
+stehen zuerst, und zwar rueckwaerts. Fuer den Dieder i-j-k-l heisst die
+Reihenfolge l, k, j, i - dann bezieht sich der Eintrag des vierten Atoms auf
+3, 2, 1, und das *ist* der gesuchte Winkel. Zwei Bedingungen lassen sich
+nicht beide an den Anfang derselben Reihenfolge stellen.
+
+Die Bezugsatome aller uebrigen Zeilen folgen den **Bindungen** und nicht dem
+guenstigsten Winkel. Das ist keine Geschmacksfrage: eine Z-Matrix-Groesse zu
+verstellen bewegt nur, was ueber sie definiert ist. Haengt eine Methylgruppe
+nicht an dem Atom, dessen Diederwinkel gedreht wird, dreht sich ein einzelnes
+Atom und der Rest bleibt stehen. Nachgemessen am Methanol: die Auswahl nach
+dem besten Winkel setzte zwei Wasserstoffe 0.005 A voneinander entfernt, und
+MOPAC brach mit "GEOMETRY IN ERROR" ab.
+
+Eine Bedingung ueber ein gestrecktes Stueck (ein Dieder um eine
+Dreifachbindung) wird abgewiesen statt gerechnet - dort ist sie nicht
+definiert, und das Ergebnis waere nicht falsch, sondern beliebig.
 
 Gemessen am verdrillten Ethen, alles auf denselben Geometrien:
 
@@ -191,12 +234,16 @@ Lehrreich ist die UHF-Zeile: die *richtigere* Wellenfunktion liefert die
 Bildungsenthalpien angepasst wurde - die Parameter hatten den fehlenden Anteil
 laengst einkassiert. Bei DFT ist es umgekehrt.
 
-**Offen:** die beiden Zahlen weiter unten ("28 statt 65 kcal/mol" und
-"C=C +0.0233 A") sind mit *einer* Zwangsbedingung gemessen. Mit einer echten
-Torsion liefert PM6 61.7 statt 28.0 und DFT 64.7 - der Unterschied ist die
-Bedingung, nicht die Methode. Die xtb-Zahlen gehoeren damit neu gemessen,
-sobald der Rechenkern zwei Bedingungen im Gleichschritt fahren kann
-(`mode=concerted`, siehe `xcontrol.7`).
+**Offen, und jetzt fuer beide Methoden:** die beiden Zahlen weiter unten
+("28 statt 65 kcal/mol" und "C=C +0.0233 A") sind mit *einer*
+Zwangsbedingung gemessen. Mit einer echten Torsion liefert PM6 61.7 statt
+28.0 und DFT 64.7 - der Unterschied ist die Bedingung, nicht die Methode.
+Nachgemessen ueber den Dienst: PM6 gibt mit einer Bedingung 28.0 kcal/mol,
+also dasselbe Artefakt wie xtb. Die CH2-Gruppen knicken, statt sich zu
+verdrillen. Beide Zahlen gehoeren neu gemessen, sobald der Rechenkern zwei
+Bedingungen im Gleichschritt fahren kann (`mode=concerted`, siehe
+`xcontrol.7`); fuer PM6 waeren das zwei feste Dieder in derselben Z-Matrix,
+was die jetzige Anordnung nicht hergibt.
 
 ### Einrichten auf bra08
 
@@ -296,7 +343,7 @@ dass die Seite **und** `vendor/three.min.js` ankommen - three.js zu vergessen
 ist die eine Art, das kaputtzumachen, bei der die Seite laedt und trotzdem
 leer bleibt. Danach prueft es den Rechendienst: dass `xtb.cgi` mit 401 und
 **ohne** `WWW-Authenticate` antwortet, und dass weder die Passwortableitung
-noch `xtb_kern.py` abrufbar sind.
+noch `rechen_kern.py` abrufbar sind.
 
 Die Seite selbst ist statisch und braucht nichts davon; wer nur mit dem
 Kraftfeld arbeitet, spricht keinen Endpunkt an, und es entsteht kein
@@ -307,10 +354,24 @@ Serverbeteiligung - und deshalb der einzige mit Passwort. Einzelheiten in
 ## Pruefen
 
 ```sh
-python3 test/testlauf.py
+python3 test/testlauf.py      # die Seite, in Chrome ohne Fenster
+python3 test/kern_pruefen.py  # den Rechenkern, ohne Browser
 ```
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 132 Faelle:
+`kern_pruefen.py` prueft, was auf dem Server laeuft: Z-Matrix, Einlesen der
+MOPAC-Ausgabe, Umsortieren, die Pruefungen der Auftraege. Liegen xtb oder
+MOPAC auf diesem Rechner, wird zusaetzlich wirklich gerechnet - sonst laeuft
+der rechnerfreie Teil allein. `deploy.sh` startet beide vor dem Hochladen.
+
+Die Z-Matrix ist der Grund fuer diese zweite Datei: sie ist der einzige Teil
+des Dienstes, der eine Geometrie *umschreibt* statt sie durchzureichen, und
+ein Fehler darin faellt nicht als Absturz auf, sondern als eine Kurve, die
+plausibel aussieht und zu einem anderen Molekuel gehoert. Geprueft wird
+deshalb nicht nur, dass die Bedingung ihren Wert trifft, sondern auch, dass
+beim Verstellen alle Bindungen unveraendert bleiben und keine zwei Atome
+uebereinanderliegen.
+
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 144 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
 (Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo) und die

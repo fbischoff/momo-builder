@@ -181,7 +181,14 @@ MOPAC liegt jetzt in ~/mopac/ und laesst sich drueben direkt benutzen:
       EOF
       ~/mopac/bin/mopac m.mop && cat m.out
 
-Der Molekuelbaukasten ruft es noch NICHT auf - xtb_kern.py kennt bisher nur
-xtb. Das waere der naechste Schritt: ein Methodenschalter in der Oberflaeche,
-ein zweiter Aufrufpfad und ein Parser fuer die MOPAC-Ausgabe.
+Im Molekuelbaukasten steht PM6 danach unter "Rechner" zur Wahl, neben
+GFN2-xTB. Dafuer muss die Seite neu ausgeliefert werden:
+
+    deploy/www2/deploy.sh
+
+Was PM6 anders macht als xtb: eine Bildungsenthalpie in kcal/mol statt einer
+Gesamtenergie in Hartree, und wahlweise BIRADICAL - zwei Determinanten fuer
+offenschalige Singuletts. Was es nicht kann: mehr als eine Zwangsbedingung.
+MOPAC haelt Bedingungen hart statt federnd und braucht dafuer eine Z-Matrix,
+und an deren Anfang kann genau eine Groesse stehen.
 ENDE
