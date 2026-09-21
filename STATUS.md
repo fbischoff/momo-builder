@@ -177,9 +177,19 @@ Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
 Beta-Orbitalen samt `<S**2>`.
 
 Der Dienst sagt beim Verbindungstest, welche Methoden der Rechner hat; was
-fehlt, steht in der Auswahl als "auf dem Server nicht eingerichtet". Ein
-Eintrag, der erst beim Drucken zugibt, dass er nichts kann, ist schlimmer als
-einer, der von vornherein als fehlend dasteht.
+fehlt, steht in der Auswahl als "nicht eingerichtet". Ein Eintrag, der erst
+beim Druecken zugibt, dass er nichts kann, ist schlimmer als einer, der von
+vornherein als fehlend dasteht.
+
+**Gefunden heisst nicht lauffaehig.** Der Dienst *startet* jedes Programm
+einmal, bevor er es anbietet - `os.access(X_OK)` sagt auch zu einem
+x86_64-Binaerprogramm auf Apple Silicon freundlich ja, und der Startversuch
+scheitert dann mit `Bad CPU type in executable`. Der Grund geht an die Seite
+mit: "nicht gefunden" und "gefunden, startet aber nicht" fuehren zu ganz
+verschiedenen naechsten Schritten. `kern_pruefen.py` ueberspringt aus
+demselben Grund seinen Rechenteil, statt daran zu scheitern - ein Programm,
+das auf dem Arbeitsrechner nicht laeuft, sagt nichts ueber den Server aus und
+darf das Ausliefern nicht aufhalten.
 
 | | GFN2-xTB | PM6 |
 |---|---|---|
@@ -359,9 +369,10 @@ python3 test/kern_pruefen.py  # den Rechenkern, ohne Browser
 ```
 
 `kern_pruefen.py` prueft, was auf dem Server laeuft: Z-Matrix, Einlesen der
-MOPAC-Ausgabe, Umsortieren, die Pruefungen der Auftraege. Liegen xtb oder
-MOPAC auf diesem Rechner, wird zusaetzlich wirklich gerechnet - sonst laeuft
-der rechnerfreie Teil allein. `deploy.sh` startet beide vor dem Hochladen.
+MOPAC-Ausgabe, Umsortieren, die Pruefungen der Auftraege. Lassen sich xtb oder
+MOPAC auf diesem Rechner *starten*, wird zusaetzlich wirklich gerechnet -
+sonst laeuft der rechnerfreie Teil allein, und die Schlusszeile sagt, was
+uebersprungen wurde. `deploy.sh` startet beide Dateien vor dem Hochladen.
 
 Die Z-Matrix ist der Grund fuer diese zweite Datei: sie ist der einzige Teil
 des Dienstes, der eine Geometrie *umschreibt* statt sie durchzureichen, und

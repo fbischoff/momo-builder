@@ -4,8 +4,10 @@
     python3 test/kern_pruefen.py
 
 Der Teil, der keinen Rechner braucht, laeuft immer: Z-Matrix, Einlesen,
-Umsortieren, die Pruefungen der Auftraege. Sind xtb oder MOPAC auf diesem
-Rechner zu finden, wird zusaetzlich wirklich gerechnet.
+Umsortieren, die Pruefungen der Auftraege. Lassen sich xtb oder MOPAC auf
+diesem Rechner *starten*, wird zusaetzlich wirklich gerechnet - gefunden
+allein genuegt nicht, und ein Programm, das hier nicht laeuft, sagt nichts
+ueber den Dienst auf dem Server aus.
 
 Warum das hier getrennt von test/testlauf.py steht: jener startet Chrome und
 prueft die Seite. Hier geht es um das, was auf dem Server laeuft - und das
@@ -242,12 +244,43 @@ wirft("unbekanntes Element",
       {"methode": "pm6", "auftrag": "sp", "atome": [["Xx", 0, 0, 0]]}, "element")
 
 print()
-print("=== Was dieser Rechner hat ===")
-da = K.methoden()
-print("  xtb  : %s" % (K.XTB or "nicht gefunden"))
-print("  MOPAC: %s" % (K.MOPAC or "nicht gefunden"))
+print("=== Lauffaehigkeit feststellen ===")
+# Gefunden, ausfuehrbar, laeuft trotzdem nicht - das ist kein erfundener Fall,
+# sondern der Normalfall auf einem Mac mit Apple Silicon, auf dem noch ein
+# x86_64-MOPAC liegt. Frueher lief der Rechenteil dort trotzdem los, flog auf
+# die Nase und riss deploy.sh mit.
+pruef("ohne Pfad: nicht lauffaehig",
+      K.programm_laeuft(None) == (False, "nicht gefunden"), "None")
+pruef("Pfad ins Leere: nicht lauffaehig, mit Grund",
+      K.programm_laeuft("/gibt/es/nicht/mopac")[0] is False,
+      K.programm_laeuft("/gibt/es/nicht/mopac")[1])
+pruef("kein Programm: nicht lauffaehig, ohne Ausnahme",
+      K.programm_laeuft(os.path.abspath(__file__))[0] is False,
+      "diese Datei selbst starten")
 
-if da["pm6"]:
+print()
+print("=== Was dieser Rechner hat ===")
+# Nachgesehen und nicht nur nachgeschlagen. Gefunden heisst nicht lauffaehig:
+# auf einem Mac mit Apple Silicon liegt oft ein x86_64-Binaerprogramm herum,
+# und os.access(X_OK) sagt dazu freundlich ja. Ein Programm, das sich hier
+# nicht starten laesst, sagt nichts ueber den Dienst auf dem Server aus -
+# also wird der Rechenteil uebersprungen und nicht als Fehlschlag gezaehlt.
+# (Frueher lief er trotzdem los und riss deploy.sh mit.)
+da = K.methoden_geprueft()
+UEBERSPRUNGEN = []
+for name, pfad, schluessel in (("xtb  ", K.XTB, "gfn2"), ("MOPAC", K.MOPAC, "pm6")):
+    laeuft, auskunft = da[schluessel]
+    if not pfad:
+        print("  %s: nicht gefunden - Rechenteil wird uebersprungen" % name)
+        UEBERSPRUNGEN.append("%s nicht gefunden" % name.strip())
+    elif laeuft:
+        print("  %s: %s   (%s)" % (name, pfad, auskunft or "Fassung unbekannt"))
+    else:
+        print("  %s: %s\n         gefunden, aber nicht lauffaehig: %s"
+              "\n         - Rechenteil wird uebersprungen" % (name, pfad, auskunft))
+        UEBERSPRUNGEN.append("%s nicht lauffaehig (%s)" % (name.strip(), auskunft))
+
+if da["pm6"][0]:
     print()
     print("=== PM6 wirklich rechnen ===")
     r = K.rechnen({"methode": "pm6", "auftrag": "sp", "atome": W})
@@ -296,7 +329,7 @@ if da["pm6"]:
           all(0.95 < x < 1.25 for x in ch),
           "C-H zwischen %.3f und %.3f A" % (min(ch), max(ch)))
 
-if da["gfn2"]:
+if da["gfn2"][0]:
     print()
     print("=== GFN2-xTB wirklich rechnen ===")
     r = K.rechnen({"methode": "gfn2", "auftrag": "sp", "atome": W})
@@ -306,7 +339,8 @@ if da["gfn2"]:
           str(r["bindungsordnungen"]))
 
 print()
+zusatz = ("  [uebersprungen: " + ", ".join(UEBERSPRUNGEN) + "]") if UEBERSPRUNGEN else ""
 if SCHLECHT:
-    print("%d PRUEFUNG(EN) FEHLGESCHLAGEN (%d bestanden)" % (SCHLECHT, GUT))
+    print("%d PRUEFUNG(EN) FEHLGESCHLAGEN (%d bestanden)%s" % (SCHLECHT, GUT, zusatz))
     sys.exit(1)
-print("ALLE %d PRUEFUNGEN BESTANDEN" % GUT)
+print("ALLE %d PRUEFUNGEN BESTANDEN%s" % (GUT, zusatz))

@@ -73,11 +73,56 @@ MOPAC, MOPAC_VERSUCHT = programm_suchen("mopac", [
     os.path.expanduser("~/mopac/bin/mopac")])
 
 
-# Welche Methoden dieser Rechner anbietet. Die Seite fragt das beim
-# Verbindungstest ab und blendet aus, was nicht da ist - besser als ein
-# Auswahleintrag, der erst beim Rechnen zugibt, dass er nichts kann.
+# Welche Methoden auf diesem Rechner *liegen*. Gefunden heisst noch nicht
+# lauffaehig - dazu programm_laeuft().
 def methoden():
     return {"gfn2": bool(XTB), "pm6": bool(MOPAC)}
+
+
+def programm_laeuft(pfad, umgebung=None):
+    """(laeuft, Fassung oder Grund) - startet das Programm ueberhaupt?
+
+    Gefunden und ausfuehrbar heisst nicht lauffaehig: auf einem Mac mit
+    Apple Silicon liegt oft ein x86_64-Binaerprogramm herum, und
+    os.access(X_OK) sagt dazu freundlich ja. Erst der Startversuch
+    entscheidet, und der kostet ein paar Zehntelsekunden - vertretbar fuer
+    eine Auskunft, die einmal je Verbindungstest eingeholt wird.
+
+    Nicht lauffaehig ist kein Fehler dieses Dienstes, sondern eine Tatsache
+    ueber den Rechner. Deshalb kommt der Grund als Text zurueck und nicht
+    als Ausnahme: die Seite soll "PM6 ist hier nicht lauffaehig" anzeigen
+    koennen, statt bei jedem Auftrag aufs Neue zu scheitern.
+    """
+    if not pfad:
+        return False, "nicht gefunden"
+    try:
+        lauf = subprocess.run([pfad, "--version"], capture_output=True, text=True,
+                              timeout=20, cwd=tempfile.gettempdir(),
+                              env=dict(os.environ, **(umgebung or {})))
+    except OSError as e:
+        return False, (e.strerror or str(e))
+    except Exception as e:
+        return False, type(e).__name__
+    text = lauf.stdout + lauf.stderr
+    m = (re.search(r"xtb\s+version\s+([0-9][\w.]*)", text, re.I)
+         or re.search(r"MOPAC\s+(?:version\s+)?v?([0-9][\w.]*)", text, re.I))
+    # Gestartet hat es; ob wir die Fassung aus dem Kopftext herauslesen
+    # koennen, ist eine andere Frage. Ein geaenderter Kopftext darf keine
+    # funktionierende Methode verschwinden lassen.
+    name = ("xtb " if "xtb" in os.path.basename(pfad).lower() else "MOPAC ") + m.group(1) \
+        if m else None
+    return True, name
+
+
+def methoden_geprueft():
+    """{"gfn2": (laeuft, Fassung|Grund), "pm6": ...} - wirklich nachgesehen.
+
+    Die Seite fragt das beim Verbindungstest ab und blendet aus, was hier
+    nicht laeuft: ein Auswahleintrag, der erst beim Rechnen zugibt, dass er
+    nichts kann, ist schlimmer als einer, der von vornherein fehlt.
+    """
+    return {"gfn2": programm_laeuft(XTB, {"XTBPATH": XTBPATH or ""}),
+            "pm6":  programm_laeuft(MOPAC)}
 
 
 MAX_ATOME    = 100          # darueber wird es fuer einen Webdienst zu teuer

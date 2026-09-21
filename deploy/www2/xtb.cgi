@@ -42,7 +42,7 @@ Preis: bei falscher Anmeldung startet das CGI immerhin kurz. Es bricht aber ab,
 bevor es irgendetwas anfasst - kein xtb, keine Datei, kein Unterprozess.
 """
 
-import base64, hashlib, hmac, importlib.util, json, os, pwd, re, subprocess, sys, tempfile
+import base64, hashlib, hmac, importlib.util, json, os, pwd, subprocess, sys
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 
@@ -283,40 +283,6 @@ def anmeldung_pruefen():
     return None
 
 
-def fassung(programm, umgebung=None):
-    """'xtb 6.7.1' bzw. 'MOPAC 23.2.5' - oder None.
-
-    Der Aufruf kostet einen Programmstart, also ein paar Zehntelsekunden -
-    vertretbar fuer einen Knopf, der einmal gedrueckt wird, und die einzige
-    Angabe, mit der man aus dem Browser heraus sieht, dass drueben wirklich
-    gerechnet werden kann.
-
-    MOPAC ohne Argumente schreibt seinen Kopf und wartet nicht; xtb braucht
-    --version. Beide werden mit einer Frist gestartet, damit ein haengendes
-    Programm nicht den Verbindungstest der Seite blockiert.
-    """
-    if not programm:
-        return None
-    try:
-        # Nicht im Webverzeichnis ausfuehren: dort hat der Webserverbenutzer
-        # ohnehin kein Schreibrecht, und ein Programm, das im ausgelieferten
-        # Verzeichnis arbeitet, ist eine Angewohnheit, die man sich nicht
-        # zulegen sollte.
-        lauf = subprocess.run([programm, "--version"], capture_output=True,
-                              text=True, timeout=20, cwd=tempfile.gettempdir(),
-                              env=dict(os.environ, **(umgebung or {})))
-    except Exception:
-        return None
-    text = lauf.stdout + lauf.stderr
-    # Beide schreiben einen Kopf mit Uebersetzungsdatum und Baurechner; hier
-    # interessiert nur die Fassung, sie steht in der Antwort der Seite.
-    m = re.search(r"xtb\s+version\s+([0-9][\w.]*)", text, re.I)
-    if m:
-        return "xtb " + m.group(1)
-    m = re.search(r"MOPAC\s+(?:version\s+)?v?([0-9][\w.]*)", text, re.I)
-    return "MOPAC " + m.group(1) if m else None
-
-
 def main():
     art = os.environ.get("REQUEST_METHOD", "GET").upper()
 
@@ -363,13 +329,19 @@ def main():
     # ein Auswahleintrag, der erst beim Rechnen zugibt, dass er nichts kann,
     # ist schlimmer als gar keiner.
     if art == "GET":
-        da = kern.methoden()
-        namen = {"gfn2": fassung(kern.XTB, {"XTBPATH": kern.XTBPATH or ""}),
-                 "pm6":  fassung(kern.MOPAC)}
+        # Nachgesehen statt nachgeschlagen: ein Programm kann daliegen,
+        # ausfuehrbar sein und sich trotzdem nicht starten lassen. Was hier
+        # nicht startet, wird der Seite gar nicht erst angeboten.
+        zustand = kern.methoden_geprueft()
+        laeuft = {m: z[0] for m, z in zustand.items()}
+        fassungen = {m: z[1] for m, z in zustand.items() if z[0] and z[1]}
+        gruende = {m: z[1] for m, z in zustand.items() if not z[0] and z[1]}
         antworten({"ok": True, "dienst": "bereit",
-                   "ziel": namen.get("gfn2") or namen.get("pm6") or "Rechendienst",
-                   "methoden": da,
-                   "fassungen": {m: namen[m] for m in da if da[m]},
+                   "ziel": (fassungen.get("gfn2") or fassungen.get("pm6")
+                            or "Rechendienst"),
+                   "methoden": laeuft,
+                   "fassungen": fassungen,
+                   "gruende": gruende,
                    "grenzen": {"atome": kern.MAX_ATOME,
                                "sekunden": kern.MAX_SEKUNDEN,
                                "punkte": kern.MAX_PUNKTE}})

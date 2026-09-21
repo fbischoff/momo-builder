@@ -3722,8 +3722,12 @@ function methodeDa(art) {
 
 function dienstMeldung() {
     if (!methodeDa(rechner.art)) {
+        // Den Grund des Dienstes weitergeben, wenn er einen nennt: "nicht
+        // gefunden" und "gefunden, startet aber nicht" fuehren zu ganz
+        // verschiedenen naechsten Schritten.
+        var g = (rechner.gruende || {})[rechner.art];
         return "Dienst erreichbar, aber " + methodenName() +
-               " ist dort nicht eingerichtet.";
+               " laeuft dort nicht" + (g ? " (" + g + ")." : ".");
     }
     var f = (rechner.fassungen || {})[rechner.art];
     return "Dienst erreichbar" + (f ? " (" + f + ")." : ".");
@@ -3751,6 +3755,7 @@ function dienstPruefen() {
             // als einer, der von vornherein als fehlend dasteht.
             rechner.koennen = j.methoden || null;
             rechner.fassungen = j.fassungen || null;
+            rechner.gruende = j.gruende || null;
             methodenListeAuffrischen();
             rechnerMelden(j.ok ? dienstMeldung()
                                : ("Dienst meldet: " + (j.fehler || "?")),
