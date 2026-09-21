@@ -44,7 +44,18 @@ vendor/three.min.js   three.js r149 (UMD), 608 kB, mit eingecheckt
 beispiele/*.xyz       vier fertige Molekuele
 test/testlauf.py      Pruefungen, laufen in Chrome ohne Fenster
 test/pruefungen.js    die Prueffaelle selbst
+
+deploy/bra08/xtb_kern.py       der Rechenkern - Pruefung, Schleuse, xtb-Aufruf
+deploy/www2/xtb.cgi            ruft ihn als CGI auf, prueft das Passwort
+deploy/www2/xtb-installieren.sh  legt xtb ins Konto auf www2
+deploy/www2/deploy.sh          liefert Seite und Rechendienst aus
+deploy/bra08/xtb-server.py     derselbe Kern als HTTPS-Dienst (Alternative)
+deploy/lokal/xtb-helfer.py     Helfer am eigenen Rechner, reicht nach bra08 durch
 ```
+
+Der Rechenkern liegt unter `deploy/bra08/` und wird von dort auch nach www2
+mitgenommen - eine Datei, nicht zwei Kopien: sonst driften Pruefungen,
+Grenzen und die Zwangsfeder auseinander.
 
 ## Benutzen
 
@@ -54,11 +65,11 @@ Zum Ausliefern die beiden Dateien `index.html` und `vendor/three.min.js`
 zusammen auf den Webserver kopieren, Verzeichnisstruktur beibehalten - oder
 `deploy/www2/deploy.sh` benutzen (siehe unten).
 
-## Rechnen mit GFN2-xTB auf bra08
+## Rechnen mit GFN2-xTB auf www2
 
 Das Kraftfeld bleibt Voreinstellung und laeuft im Browser. Zuschaltbar ist
-**GFN2-xTB auf bra08** - fuer alles, was ein Kraftfeld prinzipiell nicht kann.
-Der Anlass war ein Ethen-Scan ueber den Diederwinkel: die C=C muss sich beim
+**GFN2-xTB** - fuer alles, was ein Kraftfeld prinzipiell nicht kann. Der
+Anlass war ein Ethen-Scan ueber den Diederwinkel: die C=C muss sich beim
 Verdrillen verlaengern, weil die pi-Bindung bricht. Im Kraftfeld ist die
 Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
 
@@ -68,13 +79,23 @@ Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
 | GFN2-xTB | **+0.0233 A** (1.3162 -> 1.3395) |
 
 ```
-Browser --https--> bra08:8443 (xtb-server.py) --> xtb
+Browser --https 443--> www2 (xtb.cgi) --> ~/xtb/bin/xtb
 ```
 
-**Der Browser spricht direkt mit bra08.** Kein Umweg ueber www2, keine
-SSH-Schicht, kein Schluessel auf einem fremden Server.
+**xtb liegt im Webkonto selbst.** Kein zweiter Rechner, keine SSH-Schicht,
+kein Schluessel, kein eigenes Zertifikat, kein Port ausser 443 - der
+Rechendienst hat dieselbe Herkunft wie die Seite.
 
-### Warum nicht ueber www2
+Moeglich ist das, weil das Linux-Paket der Grimme-Gruppe **statisch gebunden**
+ist: nachgemessen hat `bin/xtb` keine `.dynamic`-Sektion und keine einzige
+`NEEDED`-Zeile. Kein glibc bestimmter Fassung, keine Intel-Bibliotheken, kein
+`libgomp`. Ein 63-MB-Programm, das man in ein Konto legt und startet - genau
+die Art Software, die sich auch ohne root installieren laesst.
+
+Eingerichtet wird es mit `deploy/www2/xtb-installieren.sh`; Einzelheiten in
+`deploy/www2/README.md`.
+
+### Was der erste Anlauf gelehrt hat
 
 Der erste Entwurf fuehrte ueber ein CGI auf www2, das per SSH nach bra08
 weiterreicht. Das ist gescheitert, und zwar an einer Tatsache, die erst die
@@ -88,8 +109,85 @@ wo sie liegt. Und alles, was es lesen *koennte*, koennen auch die CGIs anderer
 Einrichtungen auf demselben Server lesen. Ein privater SSH-Schluessel dort ist
 fuer fremde Webseiten greifbar; `ssh` verweigert ausserdem den Dienst bei einem
 gruppenlesbaren Schluessel (nachgemessen: mit 600 meldet er sich an, mit 640
-"Permissions are too open"). `deploy/www2/xtb.cgi` bleibt im Repository, falls
-dort je cgiwrap eingerichtet wird - benutzbar ist es derzeit nicht.
+"Permissions are too open").
+
+Der Schluss daraus war zunaechst: dann eben nicht ueber www2. Er war zu kurz
+gegriffen. Nicht der Webserver war das Problem, sondern der Schluessel - und
+den braucht nur, wer von dort aus woandershin rechnen will. Wer das Programm
+gleich danebenlegt, braucht ihn nicht.
+
+Geblieben ist die Erkenntnis selbst, und sie bestimmt zwei Entscheidungen:
+
+- **Das Passwort steht als PBKDF2-Ableitung in einer 644-Datei.** Lesbar muss
+  sie sein, sonst kommt `webserv` nicht heran. Lesbar heisst hier aber: lesbar
+  fuer alle CGIs dieses Servers - also darf dort nichts stehen, was jemandem
+  nuetzt. Eine Ableitung nuetzt niemandem, und ein anderswo benutztes Passwort
+  bleibt anderswo sicher.
+- **`~/xtb` und `xtb_kern.py` bekommen eine Abrufsperre.** Das Home ist die
+  DocumentRoot; ohne die `.htaccess` laegen dort 63 MB Programm und der
+  Quelltext des Rechenkerns als Download unter HU-Adresse. `deploy.sh` misst
+  das bei jedem Lauf von aussen nach - eine `.htaccess`, die `AllowOverride`
+  nicht zulaesst, sieht von innen genauso aus wie eine, die greift.
+
+### Wie eng die Grenzen sind, und warum
+
+Gerechnet wird auf einem Webserver, der zwanzig anderen Einrichtungen gehoert.
+Der soll von uns nichts merken. Auf bra08 stehen die Grenzen deshalb anders
+als hier:
+
+| | bra08 | www2 |
+|---|---|---|
+| Plaetze (gleichzeitige Auftraege) | 3 | 2 |
+| Threads je Auftrag | 2 | 1 |
+| Wanduhr je Auftrag | 120 s | 60 s |
+| `OMP_STACKSIZE` | 1 GB | 256 MB |
+| hoechstens Atome | 100 | 100 |
+
+Die Minute ist keine knappe Zuteilung, sondern eine Notbremse: ein relaxed
+scan ueber zehn Punkte kostet auf bra08 0.1 bis 0.2 s. Alle Werte haengen an
+Umgebungsvariablen (`MOLBAU_PLAETZE`, `MOLBAU_KERNE`, `MOLBAU_SEKUNDEN`,
+`MOLBAU_STACK`), gesetzt werden sie in `xtb.cgi`.
+
+### bra08 als Alternative
+
+`deploy/bra08/` bleibt vollstaendig im Repository: derselbe Rechenkern, nur
+ueber einen HTTPS-Dienst auf Port 8443 statt ueber ein CGI. Das ist der Weg
+fuer alles, was fuer einen Webserver zu gross ist - er kostet aber ein
+Zertifikat, das jeder Browser einmal von Hand bestaetigen muss, und es ist
+ungeprueft, ob bra08:8443 von ausserhalb des HU-Netzes ueberhaupt erreichbar
+ist (gemessen wurde nur von 141.20.72.81, also von innen).
+
+### MOPAC als zweites Programm
+
+`deploy/www2/mopac-installieren.sh` legt MOPAC 23.2.5 (Apache-2.0, 26 MB) nach
+`~/mopac/` auf www2. Der Baukasten **ruft es noch nicht auf** - es liegt dort
+fuer den einen Fall, den xtb nicht abdeckt: eine kleine CI (`OPEN(2,2) C.I.=2`,
+Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
+Beta-Orbitalen samt `<S**2>`.
+
+Gemessen am verdrillten Ethen, alles auf denselben Geometrien:
+
+| Methode | Barriere |
+|---|---|
+| GFN2-xTB, Singulett | 84.1 |
+| GFN2-xTB + `--etemp 5000` | 58.3 |
+| PM6 RHF | 61.7 |
+| PM6 UHF (bricht die Symmetrie, `<S**2>` = 1.014) | 31.5 |
+| TPSS/def2-SVP, geschlossenschalig | konvergiert bei 90 Grad nicht |
+| TPSS/def2-SVP, gebrochene Symmetrie | **64.7** |
+| Referenz | ca. 65 |
+
+Lehrreich ist die UHF-Zeile: die *richtigere* Wellenfunktion liefert die
+*schlechtere* Zahl, weil PM6 auf RHF-Niveau an experimentelle
+Bildungsenthalpien angepasst wurde - die Parameter hatten den fehlenden Anteil
+laengst einkassiert. Bei DFT ist es umgekehrt.
+
+**Offen:** die beiden Zahlen weiter unten ("28 statt 65 kcal/mol" und
+"C=C +0.0233 A") sind mit *einer* Zwangsbedingung gemessen. Mit einer echten
+Torsion liefert PM6 61.7 statt 28.0 und DFT 64.7 - der Unterschied ist die
+Bedingung, nicht die Methode. Die xtb-Zahlen gehoeren damit neu gemessen,
+sobald der Rechenkern zwei Bedingungen im Gleichschritt fahren kann
+(`mode=concerted`, siehe `xcontrol.7`).
 
 ### Einrichten auf bra08
 
@@ -113,10 +211,9 @@ einmal je Browser von Hand bestaetigt werden (die Adresse aufrufen, Warnung
 wegklicken). Fuer den Kursbetrieb gehoert dort ein Zertifikat der DFN-PKI hin -
 dann vertrauen die Browser von sich aus. Port 443 ist ohne root nicht bindbar,
 deshalb 8443. certbot ist auf bra08 nicht vorhanden, und Let's Encrypt scheidet
-ohne Port 80 aus.
-
-**Noch nicht geprueft:** ob bra08:8443 von ausserhalb des HU-Netzes erreichbar
-ist. Gemessen wurde nur von 141.20.72.81, also von innen.
+ohne Port 80 aus. Genau dieser Absatz ist der Grund, warum der Weg ueber www2
+der bessere ist: dort gibt es 443 und ein Zertifikat, dem die Browser von
+selbst vertrauen.
 
 ### Die Zwangsfeder des $scan muss staerker sein als die Barriere
 
@@ -143,8 +240,10 @@ Eine fruehere Fassung dieses Abschnitts hat genau das behauptet; sie war
 falsch. Ab 1.0 gelingt der Scan bei jeder Thread-Zahl, und 5.0 trifft
 zusaetzlich den Sollwert (89.4 statt 84.0 Grad am Bereichsende).
 
-Deshalb: `FEDER = 5.0`, **zwei Threads** je Auftrag und **drei Plaetze** -
-das fuellt bra08s sechs Kerne genau aus.
+Deshalb: `FEDER = 5.0`. Die Feder ist eine Eigenschaft der Rechnung und auf
+beiden Rechnern dieselbe; Threads und Plaetze sind es nicht, die richten sich
+nach der Maschine (Tabelle weiter oben). Auf bra08 fuellen drei Plaetze mal
+zwei Threads die sechs Kerne genau aus.
 
 Die **Nachkontrolle** bleibt: nach jedem Scan wird gemessen, ob die gescannte
 Groesse sich ueberhaupt bewegt hat; wenn nicht, gibt es eine Fehlermeldung
@@ -172,6 +271,8 @@ Kraftfeld gar nichts, xtb qualitativ richtig und quantitativ daneben, und warum.
     deploy/www2/deploy.sh                 # hochladen, Rechte, Pruefung
     deploy/www2/deploy.sh --stage-only    # nur zeigen, was uebertragen wuerde
     deploy/www2/deploy.sh --clean         # zusaetzlich verwaiste Dateien loeschen
+    deploy/www2/xtb-installieren.sh       # xtb einrichten, einmalig
+    deploy/www2/xtb-installieren.sh --passwort   # nur das Dienstpasswort
 
 Ziel: **https://www2.hu-berlin.de/mathetrainer/molekuelbaukasten/**
 
@@ -180,12 +281,15 @@ dieselben Werte wie beim Analysis-Trainer). Das Skript laesst erst die
 Pruefungen laufen, laedt dann hoch, setzt die Rechte und misst von aussen nach,
 dass die Seite **und** `vendor/three.min.js` ankommen - three.js zu vergessen
 ist die eine Art, das kaputtzumachen, bei der die Seite laedt und trotzdem
-leer bleibt.
+leer bleibt. Danach prueft es den Rechendienst: dass `xtb.cgi` mit 401 und
+**ohne** `WWW-Authenticate` antwortet, und dass weder die Passwortableitung
+noch `xtb_kern.py` abrufbar sind.
 
-Anders als der Analysis-Trainer braucht der Baukasten kein CGI, keine
-Abhaengigkeiten, keinen Sitzungsschluessel und keinen Passwortschutz: er ist
-statisch, spricht keinen Endpunkt an und erzeugt kein personenbezogenes Datum.
-Einzelheiten in `deploy/www2/README.md`.
+Die Seite selbst ist statisch und braucht nichts davon; wer nur mit dem
+Kraftfeld arbeitet, spricht keinen Endpunkt an, und es entsteht kein
+personenbezogenes Datum. Der Rechendienst daneben ist der einzige Teil mit
+Serverbeteiligung - und deshalb der einzige mit Passwort. Einzelheiten in
+`deploy/www2/README.md`.
 
 ## Pruefen
 

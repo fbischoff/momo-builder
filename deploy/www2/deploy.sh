@@ -7,12 +7,11 @@
 #     deploy/www2/deploy.sh --stage-only  # nur zeigen, was uebertragen wuerde
 #     deploy/www2/deploy.sh --clean       # zusaetzlich verwaiste Dateien loeschen
 #
-# Unterschied zum Analysis-Trainer: hier gibt es nichts Serverseitiges. Kein
-# CGI, kein Python, keine Abhaengigkeiten, kein Sitzungsschluessel, keine
-# 700er-Sperrverzeichnisse - Apache liefert drei Dateien aus, alles Weitere
-# passiert im Browser. Entsprechend kurz ist dieses Skript, und entsprechend
-# wenig kann schiefgehen: wenn die Seite 200 liefert und three.min.js auch,
-# laeuft sie.
+# Uebertragen werden die Seite selbst und der Rechendienst: xtb.cgi mit dem
+# Rechenkern xtb_kern.py daneben. Das Programm xtb gehoert nicht dazu - es
+# liegt in ~/xtb/ und wird einmalig mit deploy/www2/xtb-installieren.sh
+# eingerichtet. Ohne xtb laeuft die Seite trotzdem, nur eben mit Kraftfeld
+# statt GFN2-xTB; das ist der Normalfall beim Doppelklick auf index.html.
 #
 # Konto und Host stehen in deploy/deploy.local.env (nicht im Repository,
 # Vorlage: deploy/deploy.local.env.example). Alternativ als Umgebungsvariable:
@@ -45,7 +44,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --stage-only) STAGE_ONLY=1 ;;
         --clean)      CLEAN=1 ;;
-        -h|--help)    sed -n '3,25p' "$0" | sed -e 's/^#//' -e 's/^ //'; exit 0 ;;
+        -h|--help)    sed -n '3,24p' "$0" | sed -e 's/^#//' -e 's/^ //'; exit 0 ;;
         *) echo "Unbekannte Option: $1 (--help)" >&2; exit 1 ;;
     esac
     shift
@@ -95,6 +94,10 @@ cp vendor/three.min.js   "$STAGE/vendor/"
 cp beispiele/*.xyz       "$STAGE/beispiele/"
 cp deploy/www2/.htaccess "$STAGE/"
 cp deploy/www2/xtb.cgi    "$STAGE/"
+# Der Rechenkern liegt unter deploy/bra08/ und wird von hier aus mitgenommen,
+# statt eine zweite Kopie zu pflegen: bra08 und www2 rechnen mit derselben
+# Datei, sonst driften Pruefungen, Grenzen und die Zwangsfeder auseinander.
+cp deploy/bra08/xtb_kern.py "$STAGE/"
 
 say "Zu uebertragen:"
 ( cd "$STAGE" && find . -type f | sed 's|^\./|  |' | sort )
@@ -124,8 +127,9 @@ fi
 "${RSYNC[@]}" "$STAGE"/ "${ACCOUNT}@${HOST}:~/${WEB_DIR}/"
 
 # --- 4. Rechte ---------------------------------------------------------------
-# Statisch ausgeliefert, also nichts Ausfuehrbares: Verzeichnisse 755, Dateien
-# 644. Das Home selbst gehoert root:webserv und wird nicht angefasst.
+# Verzeichnisse 755, Dateien 644. Ausfuehrbar muss nur xtb.cgi sein;
+# xtb_kern.py wird importiert, nicht gestartet. Das Home selbst gehoert
+# root:webserv und wird nicht angefasst.
 say "Rechte ..."
 "${SSH[@]}" "${ACCOUNT}@${HOST}" env WEB_DIR="${WEB_DIR}" bash -s <<'REMOTE'
 set -eu
@@ -179,13 +183,17 @@ else
     exit 1
 fi
 
-# --- Gegenprobe: der SSH-Schluessel darf NICHT abrufbar sein ----------------
+# --- Gegenprobe: was nicht ausgeliefert werden darf --------------------------
 # Das Home ist auf www2 die DocumentRoot - es gibt kein "ausserhalb des
 # Webbaums". Apache sperrt Punktdateien zwar von sich aus (nachgemessen: 403),
 # aber eine geaenderte Serverkonfiguration wuerde das still aufheben. Deshalb
 # bei jedem Hochladen nachmessen statt darauf zu vertrauen.
-say "Gegenprobe: SSH-Schluessel darf nicht ausgeliefert werden"
-for geheim in ".ssh/bra08_xtb" ".ssh/authorized_keys" ".molbau-passwort"; do
+#
+# Die Passwortdatei steht mit auf der Liste, obwohl dort nur eine Ableitung
+# liegt: die Ableitung soll nicht ins Netz, und die Punktdateisperre ist das
+# einzige, was zwischen ihr und der Welt steht.
+say "Gegenprobe: nicht abrufbar"
+for geheim in ".molbau-passwort-hash" ".molbau-passwort" ".ssh/authorized_keys"; do
     c="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' \
          "https://${HOST}/${SITE:+${SITE}/}${geheim}" || echo 000)"
     case "$c" in
@@ -193,6 +201,16 @@ for geheim in ".ssh/bra08_xtb" ".ssh/authorized_keys" ".molbau-passwort"; do
         *)       printf '  %-30s %s  ABRUFBAR - sofort pruefen!\n' "$geheim" "$c" >&2; exit 1 ;;
     esac
 done
+
+# Der Rechenkern ist kein Geheimnis, aber auch kein Webinhalt - die .htaccess
+# sperrt ihn, und ob sie ueberhaupt ausgewertet wird, sieht man nur von aussen.
+kerncode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb_kern.py" || echo 000)"
+case "$kerncode" in
+    403|404) printf '  %-30s %s  ok\n' "xtb_kern.py" "$kerncode" ;;
+    *)       printf '  %-30s %s  wird als Quelltext ausgeliefert - <Files>-Block\n' \
+                    "xtb_kern.py" "$kerncode" >&2
+             echo "  in der .htaccess pruefen (AllowOverride?)." >&2 ;;
+esac
 
 # --- Rechendienst ----------------------------------------------------------
 cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"
@@ -205,9 +223,12 @@ case "$cgicode" in
              echo "  AuthType aus der .htaccess entfernen." >&2
          fi ;;
     200) echo "  xtb.cgi: HTTP 200 - erreichbar, aber OHNE Passwortschutz." >&2
-         echo "  Auf dem Server fehlt ~/.molbau-passwort." >&2 ;;
+         echo "  Auf dem Server fehlt ~/.molbau-passwort-hash:" >&2
+         echo "      deploy/www2/xtb-installieren.sh --passwort" >&2 ;;
     403) echo "  xtb.cgi: HTTP 403 - meist fehlendes Ausfuehrungsrecht." >&2 ;;
     500) echo "  xtb.cgi: HTTP 500 - CGI defekt (Shebang? Zeilenenden?)." >&2 ;;
+    503) echo "  xtb.cgi: HTTP 503 - auf dem Server fehlt xtb:" >&2
+         echo "      deploy/www2/xtb-installieren.sh" >&2 ;;
     *)   echo "  xtb.cgi: HTTP $cgicode" ;;
 esac
 

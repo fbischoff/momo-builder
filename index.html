@@ -326,7 +326,7 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     <label for="rechnerArt">Methode</label>
                     <select id="rechnerArt" style="flex:1">
                         <option value="kraftfeld">Kraftfeld (UFF-artig, im Browser)</option>
-                        <option value="xtb">GFN2-xTB (auf bra08)</option>
+                        <option value="xtb">GFN2-xTB (auf dem Server)</option>
                     </select>
                 </div>
                 <div id="xtbFelder" style="display:none">
@@ -3496,7 +3496,7 @@ function scanStarten() {
     gewaehlterPunkt = -1;
     scanLauf = new Scan(zwaengeUI, nr, von, bis, np);
     document.getElementById("btnScan").textContent = "Scan anhalten";
-    schubladeOeffnen("Scan");
+    schubladeOeffnen("Scan", true);
 }
 
 function scanStoppen(grund) {
@@ -3532,17 +3532,18 @@ function scanTakt() {
 }
 
 // =====================================================================
-// RECHENDIENST (GFN2-xTB auf bra08)
+// RECHENDIENST (GFN2-xTB)
 // =====================================================================
-// Der Browser kann kein SSH. Deshalb sitzt auf www2 ein CGI, das den Auftrag
-// per SSH an bra08 weiterreicht - gleiche Herkunft wie diese Seite, also kein
-// CORS und kein Mixed-Content-Problem.
+// Neben der Seite liegt xtb.cgi, und das ruft xtb auf demselben Server auf.
+// Gleiche Herkunft wie diese Seite: kein CORS, kein Mixed-Content-Problem,
+// kein Zertifikat, das von Hand bestaetigt werden muesste.
 //
-// Ein Gradient je Optimierungsschritt kommt nicht in Frage: ein SSH-Aufruf
-// kostet rund eine Sekunde, die Rechnung selbst nur Millisekunden. Deshalb
-// wandert immer der *ganze* Auftrag hinueber - optimieren oder scannen - und
-// xtb erledigt ihn drueben am Stueck. Ein kompletter relaxed scan mit zehn
-// Punkten dauert so unter zwei Sekunden.
+// Ein Gradient je Optimierungsschritt kommt trotzdem nicht in Frage: jeder
+// Aufruf kostet einen Prozessstart und eine HTTP-Umdrehung, die Rechnung
+// selbst nur Millisekunden. Deshalb wandert immer der *ganze* Auftrag
+// hinueber - optimieren oder scannen - und xtb erledigt ihn drueben am
+// Stueck. Ein kompletter relaxed scan mit zehn Punkten dauert so unter zwei
+// Sekunden.
 
 var HARTREE = 627.5094740631; // kcal/mol
 
@@ -3550,12 +3551,37 @@ var rechner = { art: "kraftfeld", url: "", passwort: "", bereit: false, laeuft: 
 
 function xtbAktiv() { return rechner.art === "xtb"; }
 
+// btoa nimmt nur Zeichen bis U+00FF und macht daraus *ein* Byte je Zeichen.
+// Ein Umlaut im Passwort ginge damit als Latin-1 hinaus, waehrend die
+// Gegenseite UTF-8 liest - dasselbe Passwort ist dann still falsch, und die
+// Seite meldet nur "Passwort fehlt oder ist falsch". Alles jenseits von
+// U+00FF laesst btoa sogar mit einer Ausnahme auffliegen, die im fetch
+// landet und wie ein Netzproblem aussieht. Also erst nach UTF-8 wandeln und
+// die Bytes dann einzeln in btoa geben.
+function base64Utf8(text) {
+    var bytes = new TextEncoder().encode(text), s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+}
+
 function dienstKopf() {
     var k = { "content-type": "application/json" };
     // Basic Auth ausdruecklich mitschicken, statt den Browser fragen zu lassen:
     // bei fetch loest ein 401 keinen Anmeldedialog aus, es gaebe nur einen
     // Fehler ohne Erklaerung.
-    if (rechner.passwort) k["Authorization"] = "Basic " + btoa("molbau:" + rechner.passwort);
+    if (rechner.passwort) {
+        k["Authorization"] = "Basic " + base64Utf8("molbau:" + rechner.passwort);
+        // Zweiter Weg fuer dasselbe Passwort, und kein Guertel-und-Hosentraeger:
+        // Apache entfernt den Authorization-Header, bevor ein CGI ihn zu sehen
+        // bekommt - absichtlich, damit ein CGI nicht an fremde Anmeldedaten
+        // kommt. Erst "CGIPassAuth On" hebt das auf, und ob AllowOverride das
+        // in einer .htaccess zulaesst, steht nicht fest. Einen eigenen Header
+        // reicht Apache dagegen unveraendert durch.
+        //
+        // Base64, weil Headerwerte nicht fuer beliebiges UTF-8 gemacht sind:
+        // ein Umlaut ginge sonst als Latin-1 hinaus und waere still falsch.
+        k["X-Molbau-Passwort"] = base64Utf8(rechner.passwort);
+    }
     return k;
 }
 
@@ -3661,7 +3687,7 @@ function xtbPruefen() {
         })
         .then(function (j) {
             rechner.bereit = !!j.ok;
-            rechnerMelden(j.ok ? "Dienst erreichbar (" + (j.ziel || "bra08") + ")."
+            rechnerMelden(j.ok ? "Dienst erreichbar (" + (j.ziel || "xtb") + ")."
                                : ("Dienst meldet: " + (j.fehler || "?")), !j.ok);
         })
         .catch(function (e) {
@@ -3674,7 +3700,7 @@ function xtbBeschaeftigt(an, was) {
     rechner.laeuft = an;
     document.getElementById("btnOpt").disabled = an;
     document.getElementById("btnScan").disabled = an;
-    if (an) melde(was + " laeuft auf bra08 ...");
+    if (an) melde(was + " laeuft auf dem Server ...");
 }
 
 function xtbOptimieren() {
@@ -3766,7 +3792,7 @@ function xtbScannen() {
             letzterScan = xtbScanVerpacken(j, nr, von, bis);
             letzterVerlauf = null; letzteBilder = null;
             gewaehlterPunkt = -1;
-            schubladeOeffnen("Scan (GFN2-xTB)");
+            schubladeOeffnen("Scan (GFN2-xTB)", true);
             graphZeichnen(); tabelleZeichnen();
             punktZeigen(0);
             rechner.bereit = true;
@@ -3798,11 +3824,16 @@ var abspielUhr = null;
 var graphAbbildung = null;     // Daten <-> Pixel, vom Zeichnen gemerkt
 var fadenkreuz = -1;           // Punkt unter dem Zeiger, -1 = keiner
 
-function schubladeOeffnen(titel) {
+function schubladeOeffnen(titel, istScan) {
     var sch = document.getElementById("schublade");
     document.getElementById("schubladeTitel").textContent = titel;
     sch.open = true;
-    document.getElementById("btnTraj").style.display = (titel === "Scan") ? "" : "none";
+    // Ob es eine Trajektorie zum Herunterladen gibt, sagt der Aufrufer - nicht
+    // der Titeltext. Vorher hing es an "titel === 'Scan'", und der xtb-Scan
+    // heisst "Scan (GFN2-xTB)": der Knopf fehlte damit ausgerechnet dort, wo
+    // die Trajektorie nicht nebenbei im Browser entsteht, sondern das einzige
+    // ist, was von der Rechnung uebrig bleibt.
+    document.getElementById("btnTraj").style.display = istScan ? "" : "none";
 }
 
 // Sammelt, was gezeichnet werden soll: {punkte:[{x,y,ok}], xText, yText, titel}
@@ -4558,7 +4589,7 @@ window.molbau = {
         while (!sc.einSchritt() && ++wache < 5000000) { /* laeuft */ }
         letzterScan = sc; letzterVerlauf = null; letzteBilder = null;
         gewaehlterPunkt = -1;
-        schubladeOeffnen("Scan");
+        schubladeOeffnen("Scan", true);
         szeneAufbauen(); statusAktualisieren();
         graphZeichnen(); tabelleZeichnen();
         return sc;

@@ -19,10 +19,44 @@ Options -Indexes
 </IfModule>
 
 # --- Rechendienst ------------------------------------------------------------
-# xtb.cgi vermittelt zwischen Browser und bra08. Auf www2 laeuft CGI ueber
-# cgiwrap, Apache ruft das Skript also direkt auf.
+# xtb.cgi ruft xtb auf, das in ~/xtb/ im Konto liegt (statisch gebundenes
+# Programm, kein root noetig - eingerichtet mit deploy/www2/xtb-installieren.sh).
+# Das CGI laeuft als Webserverbenutzer, nicht unter dem eigenen Konto: auf www2
+# gibt es kein cgiwrap.
 Options +ExecCGI
 AddHandler cgi-script .cgi
+
+# xtb_kern.py ist ein Modul, kein Webinhalt. Ohne diese Sperre liefert Apache
+# den Quelltext des Rechenkerns als Klartext aus - kein Geheimnis, aber auch
+# nichts, was auf einer Kursseite herumliegen muss. deploy.sh misst nach.
+<Files "xtb_kern.py">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>
+
+# Das Passwort kommt NICHT im Authorization-Header an. Apache entfernt ihn,
+# bevor ein CGI ihn sieht - absichtlich, damit ein CGI nicht an fremde
+# Anmeldedaten kommt. Nachgemessen: die Passwortdatei war richtig, das
+# Passwort war richtig, und der Dienst antwortete trotzdem mit 401.
+#
+# Aufheben liesse sich das mit
+#
+#   CGIPassAuth On
+#
+# (Apache 2.4.13+). Es steht hier bewusst nur als Kommentar: ob AllowOverride
+# die Direktive in einer .htaccess zulaesst, steht nicht fest, und eine
+# unerlaubte Direktive beantwortet das *ganze* Verzeichnis mit 500 - auch
+# index.html. Stattdessen schickt die Seite das Passwort zusaetzlich als
+# X-Molbau-Passwort (Base64 der UTF-8-Bytes); einen eigenen Header reicht
+# Apache unveraendert durch, ohne dass hier etwas konfiguriert werden muss.
+#
+# Wer die Zeile doch aktiviert, gewinnt damit nur eines: `curl -u` funktioniert
+# dann auch von aussen als Test.
 
 # Das Passwort prueft xtb.cgi selbst, NICHT Apache. Grund: Apache beantwortet
 # eine fehlende Anmeldung mit "401 + WWW-Authenticate", und dieser Header laesst
@@ -31,9 +65,16 @@ AddHandler cgi-script .cgi
 # Baukasten. Das CGI antwortet stattdessen mit 401 ohne diesen Header und einer
 # Begruendung als JSON.
 #
-# Passwort setzen (Klartext, Rechte 600 - die Datei ist eine Punktdatei und
-# wird von Apache nicht ausgeliefert, nachgemessen: 403):
-#   printf 'PASSWORT' > ~/.molbau-passwort && chmod 600 ~/.molbau-passwort
+# Passwort setzen:
+#   deploy/www2/xtb-installieren.sh --passwort
+#
+# Das schreibt ~/.molbau-passwort-hash mit den Rechten 644. Lesbar muss die
+# Datei sein, weil das CGI als Webserverbenutzer laeuft und an eine 600-Datei
+# dieses Kontos nicht herankommt - daran ist der erste Entwurf gescheitert.
+# Lesbar heisst hier aber zugleich: lesbar fuer die CGIs aller anderen
+# Einrichtungen auf diesem Server. Deshalb steht dort nur eine PBKDF2-Ableitung
+# und nicht das Passwort. Punktdatei bleibt sie trotzdem, Apache liefert sie
+# also nicht aus (nachgemessen: 403).
 #
 # Fehlt die Datei, weist der Dienst jede Anfrage ab.
 

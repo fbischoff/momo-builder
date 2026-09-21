@@ -656,6 +656,16 @@ pruef("XYZ-Export Kopfzeile", xyz.split("\n")[0].trim() === "3", "'" + xyz.split
     pruef("Trajektorie laesst sich wieder einlesen", M.molekuel().atome.length === 8,
           M.molekuel().atome.length + " Atome im ersten Bild");
 
+    // Der Knopf, der genau diese Trajektorie herausgibt, muss nach einem Scan
+    // auch da sein. Er hing einmal am Titeltext der Schublade ("Scan"), und
+    // der xtb-Scan heisst "Scan (GFN2-xTB)" - der Knopf fehlte damit
+    // ausgerechnet dort, wo die Trajektorie das einzige Ergebnis ist, das die
+    // Rechnung hinterlaesst. Jetzt sagt es der Aufrufer ausdruecklich.
+    var knopf = document.getElementById("btnTraj");
+    pruef("nach einem Scan gibt es den Knopf fuer die Trajektorie",
+          knopf && knopf.style.display !== "none",
+          "display = '" + (knopf ? knopf.style.display : "(fehlt)") + "'");
+
     var csv = sc.alsCsv().split("\n");
     pruef("CSV hat Kopf und eine Zeile je Punkt", csv.length >= N + 2,
           (csv.length - 3) + " Datenzeilen");

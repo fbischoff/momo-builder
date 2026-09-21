@@ -25,21 +25,84 @@ gestartet, die Eingabedateien werden aus geprueften Zahlen zusammengesetzt.
 
 import fcntl, json, math, os, re, shutil, subprocess, sys, tempfile, time
 
-XTB      = "/apps/xTB/6.7.1/bin/xtb"
-XTBPATH  = "/apps/xTB/6.7.1/share/xtb"
+HIER = os.path.dirname(os.path.abspath(__file__))
+
+
+def xtb_suchen():
+    """(Programm, Parameterverzeichnis, durchsuchte Pfade).
+
+    Der Kern laeuft auf zwei Rechnern, und dort liegt xtb nicht am selben
+    Platz: bra08 hat eine systemweite Installation unter /apps, auf www2 gibt
+    es kein root und damit nur eine Kopie im Konto. Gesucht statt fest
+    eingetragen - und die durchsuchten Pfade werden mitgeliefert, weil "xtb
+    nicht gefunden" ohne sie keine brauchbare Auskunft ist.
+
+    MOLBAU_XTB schlaegt die Suche; das braucht, wer mehrere Fassungen
+    nebeneinander hat.
+    """
+    versucht = []
+    kandidaten = [os.environ.get("MOLBAU_XTB"),
+                  "/apps/xTB/6.7.1/bin/xtb",
+                  os.path.join(HIER, "xtb", "bin", "xtb"),
+                  os.path.join(os.path.dirname(HIER), "xtb", "bin", "xtb"),
+                  os.path.expanduser("~/xtb/bin/xtb"),
+                  shutil.which("xtb")]
+    for k in kandidaten:
+        if not k or k in versucht:
+            continue
+        versucht.append(k)
+        if os.access(k, os.X_OK):
+            # Die Parameterdateien liegen in der Installation neben bin/.
+            # xtb bringt zwar eingebaute Werte mit, sucht aber zuerst hier;
+            # ein leeres XTBPATH laesst es im Arbeitsverzeichnis stoebern.
+            pfad = os.environ.get("MOLBAU_XTBPATH") or \
+                   os.path.join(os.path.dirname(os.path.dirname(k)), "share", "xtb")
+            return k, pfad, versucht
+    return None, None, versucht
+
+
+XTB, XTBPATH, XTB_VERSUCHT = xtb_suchen()
+
 MAX_ATOME    = 100          # darueber wird es fuer einen Webdienst zu teuer
-MAX_SEKUNDEN = 120          # harte Wanduhr-Grenze je Auftrag
 MAX_PUNKTE   = 60           # Scanpunkte
+# Harte Wanduhr-Grenze je Auftrag. Auf bra08 duerfen es 120 s sein, auf einem
+# Webserver, der zwanzig anderen Einrichtungen gehoert, deutlich weniger -
+# deshalb einstellbar statt eingemauert.
+MAX_SEKUNDEN = int(os.environ.get("MOLBAU_SEKUNDEN", "120"))
 
 # bra08 hat sechs Kerne. Drei Plaetze mal zwei Threads fuellen sie genau aus.
 # Ohne Schleuse startete jede Anfrage ihr eigenes xtb: bei sechzehn
 # gleichzeitigen Auftraegen waren das 64 Threads auf 6 Kernen und der
 # vierfache Zeitbedarf je Auftrag (nachgemessen).
-# bra08 hat sechs Kerne. Drei Plaetze mal zwei Threads fuellen sie genau aus.
 PLAETZE      = int(os.environ.get("MOLBAU_PLAETZE", "3"))
 KERNE        = int(os.environ.get("MOLBAU_KERNE", "2"))
 WARTEN_MAX   = 60           # Sekunden auf einen freien Platz
-SCHLEUSE     = os.path.expanduser("~/.cache/molbau-schleuse")
+# OMP_STACKSIZE: xtb legt Zwischenergebnisse auf dem Thread-Stack ab. 1 GB ist
+# die Empfehlung der Grimme-Gruppe fuer grosse Systeme; bei hoechstens 100
+# Atomen ist das weit jenseits des Noetigen, und auf einem geteilten Server
+# will man es kleiner haben.
+STACK        = os.environ.get("MOLBAU_STACK", "1G")
+
+
+def schleusenort():
+    """Verzeichnis fuer die Sperrdateien der Schleuse.
+
+    ~/.cache ist der richtige Platz - aber nur, solange der Dienst unter einem
+    eigenen Konto laeuft. Als CGI laeuft er unter dem Webserverbenutzer, dessen
+    Heimatverzeichnis ihm nicht gehoert und oft gar nicht existiert. Dann muss
+    es das Temporaerverzeichnis tun, mit der UID im Namen: die Schleuse soll
+    die Auftraege *dieses* Dienstes zaehlen und nicht die eines fremden.
+    """
+    ort = os.environ.get("MOLBAU_SCHLEUSE")
+    if ort:
+        return ort
+    cache = os.path.expanduser("~/.cache")
+    if os.path.isdir(cache) and os.access(cache, os.W_OK):
+        return os.path.join(cache, "molbau-schleuse")
+    return os.path.join(tempfile.gettempdir(), "molbau-schleuse-%d" % os.geteuid())
+
+
+SCHLEUSE = schleusenort()
 
 ELEMENTE = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
 Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb
@@ -64,7 +127,15 @@ def platz_belegen():
     von Sekunden, ein kurzer Stau loest sich schneller auf, als ein Nutzer
     einen zweiten Versuch tippen koennte.
     """
-    os.makedirs(SCHLEUSE, exist_ok=True)
+    global SCHLEUSE
+    os.makedirs(SCHLEUSE, mode=0o700, exist_ok=True)
+    # Liegt die Schleuse im gemeinsamen /tmp, kann ein anderer Nutzer des
+    # Rechners den Namen vorbelegt haben. Dann ist sie unbrauchbar - aber
+    # abweisen waere falsch: der Dienst soll rechnen, notfalls ohne Schleuse.
+    # Ein eigenes Verzeichnis je Auftrag heisst: kein Zaehler, kein Stau, nur
+    # der Schutz gegen eine Sperre, die einem Fremden gehoert.
+    if os.stat(SCHLEUSE).st_uid != os.geteuid():
+        SCHLEUSE = tempfile.mkdtemp(prefix="molbau-schleuse-")
     frist = time.time() + WARTEN_MAX
     while True:
         for i in range(PLAETZE):
@@ -222,6 +293,12 @@ def wbo_lesen(pfad):
 
 
 def rechnen(auftrag):
+    if not XTB:
+        # Die Suchpfade mitliefern: ohne sie ist "xtb fehlt" nicht von "xtb
+        # liegt woanders" und nicht von "der Webserverbenutzer darf es nicht
+        # ausfuehren" zu unterscheiden.
+        raise Fehler("xtb ist auf diesem Rechner nicht ausfuehrbar zu finden. "
+                     "Gesucht wurde: " + ", ".join(XTB_VERSUCHT))
     art = str(auftrag.get("auftrag", "sp"))
     if art not in ("sp", "opt", "scan"):
         raise Fehler("unbekannte Auftragsart")
@@ -249,7 +326,11 @@ def rechnen(auftrag):
     d = tempfile.mkdtemp(prefix="molbau-")
     try:
         umgebung = dict(os.environ, XTBPATH=XTBPATH, OMP_NUM_THREADS=str(KERNE),
-                        MKL_NUM_THREADS=str(KERNE), OMP_STACKSIZE="1G")
+                        MKL_NUM_THREADS=str(KERNE), OMP_STACKSIZE=STACK,
+                        # xtb legt sonst ~/.xtbrc an - als Webserverbenutzer
+                        # gibt es kein eigenes Home, und ein fremdes soll es
+                        # erst recht nicht beschreiben.
+                        XDG_CONFIG_HOME=d, HOME=d)
         t0 = time.time()
 
         def einmal(geometrie, eingabe, modus, frist):
