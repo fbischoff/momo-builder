@@ -32,6 +32,14 @@ Und als Modellierwerkzeug:
 - **Scan**: eine Groesse wird abgefahren, alle uebrigen Freiheitsgrade dabei
   optimiert; Ergebnis als Kurve, Tabelle, CSV und Mehrbild-XYZ
 - **Energieverlauf** jeder Optimierung als Kurve, exportierbar als PNG und CSV
+- **Elementsymbole** an jedem Atom (Schalter "Symbole" oben links in der
+  Ansicht), und die **Ansicht selbst als PNG** samt Symbolen und Etiketten
+- **Bindungen nach Abstand**: bis 1.5 r0 durchgezogen, bis 2 r0 gestrichelt,
+  darueber nicht gezeigt (r0 = UFF-Gleichgewichtsabstand). Nur die
+  Darstellung - die Bindung bleibt in der Topologie und im Kraftfeld.
+- **dE/dq je Scanpunkt** in kcal/mol/A bzw. kcal/mol/Grad, auch fuer Scans
+  vom Server (dort aus der Kurve). Wechselt es von + nach -, markiert ein
+  Dreieck den Scheitel - den Kandidaten fuer einen Uebergangszustand.
 - **Kurvenpunkte sind anklickbar**: ein Klick holt die Geometrie dieses Punktes
   zurueck und hebt die Tabellenzeile hervor - Pfeiltasten blaettern, ein
   Abspielknopf faehrt die Trajektorie ab. Damit laesst sich der Scheitel einer
@@ -543,7 +551,7 @@ deshalb nicht nur, dass die Bedingung ihren Wert trifft, sondern auch, dass
 beim Verstellen alle Bindungen unveraendert bleiben und keine zwei Atome
 uebereinanderliegen.
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 189 Faelle:
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 232 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
 (Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo), die
@@ -608,6 +616,13 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | **Die Tabelle scrollt selbst, nicht per scrollIntoView** | Das scrollt den naechsten scrollbaren Vorfahren - hier die ganze Schublade, deren Kopfzeile und Graph dabei aus dem Bild wandern. |
 | **Beim Start steht der Rechner ausdruecklich auf dem Kraftfeld** | Der Browser stellt Formularfelder beim Neuladen wieder her, ohne `change` auszuloesen. Die Auswahl zeigte dann PM6, waehrend die Seite intern beim Kraftfeld stand - der Knopf hiess "Optimieren" und rechnete im Browser. `rechnerZuruecksetzen()` laeuft beim Start und bei `pageshow`, dazu `autocomplete="off"` an den Feldern. |
 | **`#ansicht` mit `min-height: 0` und `overflow: hidden`** | Die Leinwand hat die Pixelgroesse vom letzten `ansichtAnpassen()`. Ohne die beiden schrumpft die Ansicht nie darunter: geht die Schublade auf, schiebt sich `#mitte` unter sie, im schmalen Layout samt Seitenleiste (bis zu 193 px). Dazu im schmalen Layout `flex-shrink: 0` fuer die Abschnitte der Leiste, sonst laeuft ihr Inhalt ueber den naechsten. Eine Pruefung misst bei offener Schublade nach, dass sich nichts ueberdeckt. |
+| **Ladung und Multiplizitaet werden beim Start zurueckgesetzt** | Dieselbe Falle wie bei der Methodenwahl: ein wiederhergestelltes Triplett rechnete still offenschalig. Nicht bei einer Rueckkehr aus dem bfcache - dort ist das Molekuel noch da, und seine Ladung soll bleiben. |
+| **Bindungsdarstellung in `bindungenAusrichten()`, nicht beim Aufbau** | Der Abstand aendert sich ohne Topologieaenderung - beim Scan, beim Blaettern, in der Schwingung. Die letzten beiden bewegen nur die Netze; die Wahl muss deshalb dort fallen, wo die Netze gesetzt werden. Die Striche liegen ab dem Aufbau bereit und werden nur ein- und ausgeblendet. |
+| **Der Strahl zaehlt nur sichtbare Netze** | Der Raycaster von three.js trifft auch ausgeblendete. Eine nicht gezeigte Bindung fing sonst Klicks ab. |
+| **Symbole aus einem Knotenvorrat** | Die Messetiketten werden je Bild neu gebaut, bei drei Stueck kostet das nichts. Bei 200 Atomen waeren es 200 neue Knoten je Bild - die Symbole werden deshalb nur verschoben, und der Text nur gesetzt, wenn er sich aendert. |
+| **dE/dq je Grad, nicht je innerer Koordinate** | Der Lagrange-Multiplikator ist dE/dq0 der *inneren* Koordinate: beim Winkel cos(theta), beim Dieder das Bogenmass. Ungewandelt hiesse die Spalte bei jedem Typ etwas anderes und waere mit dem Server, der nur die Kurve liefert, nicht vergleichbar. |
+| **PNG der Ansicht im selben Takt wie das Rendern** | Ohne `preserveDrawingBuffer` ist der WebGL-Puffer nach dem Zeichnen leer. Gerendert wird deshalb unmittelbar vor `drawImage`; die HTML-Etiketten werden in die 2D-Leinwand nachgezeichnet. |
+| **Alle Exporte ueber `ausgeben()`** | Ein Weg nach draussen: Download, oder die Ablage im eigenen Ordner, wenn eine gesetzt ist. Kein Knopf muss wissen, wohin. |
 | **Gruppe und Periode in den Elementdaten** | Aus der Ordnungszahl allein ist die Position im Periodensystem nicht ausrechenbar, ohne Lanthanoide und Actinoide von Hand zu behandeln. |
 
 ## Genauigkeit des Kraftfelds
