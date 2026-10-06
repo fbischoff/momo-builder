@@ -17,7 +17,6 @@ keine Wartung.
 - Wasserstoff-Autofill, der auch ueberzaehlige H wieder wegnimmt
 - Geometrieoptimierung mit einem vereinfachten UFF-Kraftfeld, sichtbar laufend
 - XYZ laden (auch per Drag and Drop) und speichern
-- Export als TURBOMOLE `coord`, MADNESS-`moldft`-Input und Psi4-Input
 - Fingerbedienung auf dem Tablet: Tippen setzt, langes Druecken loescht,
   zwei Finger kneifen zum Zoomen und schieben die Ansicht
 
@@ -37,6 +36,26 @@ Und als Modellierwerkzeug:
   zurueck und hebt die Tabellenzeile hervor - Pfeiltasten blaettern, ein
   Abspielknopf faehrt die Trajektorie ab. Damit laesst sich der Scheitel einer
   Barriere ansehen und genau diese Struktur exportieren.
+- **Frequenzen**: Schwingungen an der Geometrie, wie sie ist - mit dem
+  Kraftfeld im Browser, mit GFN2-xTB oder PM6 auf dem Server. Strichspektrum
+  (fallende Wellenzahl, imaginaere rot rechts der Null), Tabelle, Klick spielt
+  die Schwingung ab, mit Auslenkungspfeilen; Export als CSV und als
+  Mehrbild-XYZ (20 Bilder, fuer Jmol oder Avogadro). Bei einer imaginaeren
+  Frequenz lenkt **Entlang auslenken** die Geometrie ein Stueck aus, danach
+  optimieren: so verlaesst man einen Sattelpunkt.
+- **Implizites Loesungsmittel** fuer beide Servermethoden: ALPB (xtb), COSMO
+  (MOPAC), zwoelf Loesungsmittel
+- **Eigenschaften** von jeder Serverrechnung: Dipolmoment (auch als Pfeil im
+  Bild), Atomladungen (als Etiketten), bei UHF `<S**2>`
+- **Optimierungsverlauf auch vom Server**: eine PM6-Optimierung zeigt dieselbe
+  Kurve wie das Kraftfeld, mit Tabelle und anklickbaren Zwischengeometrien.
+  MOPAC schreibt sie mit `AUX` je Zyklus in die `.aux`-Datei
+  (`HEAT_OF_FORM_UPDATED`, `GRADIENT_NORM_UPDATED`, `ATOM_X_UPDATED`); der
+  Kern schickt hoechstens 120 Zyklen (Anfang und Ende immer). Die Kraftspalte
+  heisst dort "Gradient" - es ist die Norm, nicht die groesste Komponente wie
+  beim Kraftfeld.
+- **UHF-Singulett** fuer PM6: gebrochene Spinsymmetrie, etwa fuer die
+  Dissoziation von H2
 
 ## Aufbau
 
@@ -77,7 +96,21 @@ Zum Ausliefern die beiden Dateien `index.html` und `vendor/three.min.js`
 zusammen auf den Webserver kopieren, Verzeichnisstruktur beibehalten - oder
 `deploy/www2/deploy.sh` benutzen (siehe unten).
 
-## Rechnen auf www2: GFN2-xTB und PM6
+## Rechnen auf www2: PM6 (GFN2-xTB abgeschaltet)
+
+**GFN2-xTB ist abgeschaltet.** Die Seite bietet es nicht mehr an, und der
+Dienst weist einen xtb-Auftrag ab (`METHODEN_AN` im Rechenkern). Der Grund
+ist das verdrillte Ethen: die geschlossenschalige GFN2-Rechnung springt bei
+90 Grad zwischen zwei Loesungen (63 oder 68 kcal/mol bei 100 Grad, je nach
+Vorgeschichte), und einen UHF-Singulett, der das auffinge, hat xtb nicht.
+PM6 mit UHF-Singulett ist dort glatt und symmetrisch. Der xtb-Weg bleibt im
+Code und in `kern_pruefen.py`; `MOLBAU_METHODEN=gfn2,pm6` schaltet ihn wieder
+ein. Was unten ueber xtb steht, gilt fuer diesen Fall.
+
+**Den Schalter "Diradikal" (`BIRADICAL`, eine kleine CI) gibt es nicht
+mehr.** Fuer offenschalige Singuletts genuegt der UHF-Singulett, und zwei
+Haken fuer dieselbe Frage - eine Determinante reicht nicht - waren einer zu
+viel.
 
 Das Kraftfeld bleibt Voreinstellung und laeuft im Browser. Zuschaltbar sind
 **GFN2-xTB** und **PM6** - fuer alles, was ein Kraftfeld prinzipiell nicht
@@ -89,7 +122,7 @@ Bindungsordnung aber eine feste Eingabe, keine Folge der Geometrie:
 | C=C beim Verdrillen auf 90 Grad | |
 |---|---|
 | Kraftfeld | +0.0002 A |
-| GFN2-xTB | **+0.0233 A** (1.3162 -> 1.3395) |
+| GFN2-xTB | **+0.10 A** (1.316 -> 1.417, beide Dieder im Gleichschritt) |
 
 ```
 Browser --https 443--> www2 (xtb.cgi) --> ~/xtb/bin/xtb
@@ -155,11 +188,18 @@ als hier:
 | Wanduhr je Auftrag | 120 s | 60 s |
 | `OMP_STACKSIZE` | 1 GB | 256 MB |
 | hoechstens Atome | 100 | 100 |
+| hoechstens Atome fuer Frequenzen | 60 | 60 |
 
 Die Minute ist keine knappe Zuteilung, sondern eine Notbremse: ein relaxed
 scan ueber zehn Punkte kostet auf bra08 0.1 bis 0.2 s. Alle Werte haengen an
 Umgebungsvariablen (`MOLBAU_PLAETZE`, `MOLBAU_KERNE`, `MOLBAU_SEKUNDEN`,
-`MOLBAU_STACK`), gesetzt werden sie in `xtb.cgi`.
+`MOLBAU_STACK`, `MOLBAU_ATOME_FREQ`), gesetzt werden sie in `xtb.cgi`.
+
+Frequenzen sind die Ausnahme von "Bruchteile einer Sekunde": beide Programme
+bilden die Hesse-Matrix numerisch aus 6N Gradienten. Gemessen auf Apple
+Silicon mit einem Thread, C19H40 (59 Atome): xtb 9.9 s, MOPAC 4.8 s. Auf
+www2 ist mit dem Zwei- bis Vierfachen zu rechnen; 60 Atome passen damit noch
+in die Minute, 100 nicht mehr.
 
 ### bra08 als Alternative
 
@@ -174,9 +214,8 @@ ist (gemessen wurde nur von 141.20.72.81, also von innen).
 
 `deploy/www2/mopac-installieren.sh` legt MOPAC 23.2.5 (Apache-2.0, 26 MB) nach
 `~/mopac/` auf www2; unter "Rechner" steht PM6 dann neben GFN2-xTB zur Wahl.
-Es deckt den Fall ab, den xtb nicht kann: eine kleine CI (`OPEN(2,2) C.I.=2`,
-Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
-Beta-Orbitalen samt `<S**2>`.
+Es deckt den Fall ab, den xtb nicht kann: ein echtes UHF mit getrennten
+Alpha- und Beta-Orbitalen samt `<S**2>`, auch fuer den Singulett.
 
 Der Dienst sagt beim Verbindungstest, welche Methoden der Rechner hat; was
 fehlt, steht in der Auswahl als "nicht eingerichtet". Ein Eintrag, der erst
@@ -196,8 +235,8 @@ darf das Ausliefern nicht aufhalten.
 | | GFN2-xTB | PM6 |
 |---|---|---|
 | Energie | Gesamtenergie in Hartree | Bildungsenthalpie in kcal/mol |
-| Zwangsbedingungen | bis zu 10, federnd | genau eine, hart |
-| offenschaliger Singulett | nein | `BIRADICAL`, als Haken |
+| Zwangsbedingungen | bis zu 10, federnd | genau eine, hart (beim Scan dazu ein Dieder im Gleichschritt) |
+| offenschaliger Singulett | nein | UHF-Singulett, als Haken |
 | Bindungsordnungen | Wiberg | keine |
 
 Die **Absolutwerte der beiden sind nicht vergleichbar** - eine Gesamtenergie
@@ -233,8 +272,8 @@ Gemessen am verdrillten Ethen, alles auf denselben Geometrien:
 
 | Methode | Barriere |
 |---|---|
-| GFN2-xTB, Singulett | 84.1 |
-| GFN2-xTB + `--etemp 5000` | 58.3 |
+| GFN2-xTB, Singulett | 83.3 |
+| GFN2-xTB + `--etemp 5000` | 57.5 |
 | PM6 RHF | 61.7 |
 | PM6 UHF (bricht die Symmetrie, `<S**2>` = 1.014) | 31.5 |
 | TPSS/def2-SVP, geschlossenschalig | konvergiert bei 90 Grad nicht |
@@ -246,16 +285,43 @@ Lehrreich ist die UHF-Zeile: die *richtigere* Wellenfunktion liefert die
 Bildungsenthalpien angepasst wurde - die Parameter hatten den fehlenden Anteil
 laengst einkassiert. Bei DFT ist es umgekehrt.
 
-**Offen, und jetzt fuer beide Methoden:** die beiden Zahlen weiter unten
-("28 statt 65 kcal/mol" und "C=C +0.0233 A") sind mit *einer*
-Zwangsbedingung gemessen. Mit einer echten Torsion liefert PM6 61.7 statt
-28.0 und DFT 64.7 - der Unterschied ist die Bedingung, nicht die Methode.
-Nachgemessen ueber den Dienst: PM6 gibt mit einer Bedingung 28.0 kcal/mol,
-also dasselbe Artefakt wie xtb. Die CH2-Gruppen knicken, statt sich zu
-verdrillen. Beide Zahlen gehoeren neu gemessen, sobald der Rechenkern zwei
-Bedingungen im Gleichschritt fahren kann (`mode=concerted`, siehe
-`xcontrol.7`); fuer PM6 waeren das zwei feste Dieder in derselben Z-Matrix,
-was die jetzige Anordnung nicht hergibt.
+**Ein Dieder dreht kein Ethen - zwei im Gleichschritt schon.** Haelt man nur
+H3-C1-C2-H5 fest, halten beide Programme ihn ein, indem sie das eine H aus der
+Ebene biegen: der zweite Dieder H4-C1-C2-H6 bleibt bei 0 Grad, die
+Winkelsumme am C faellt auf 332 Grad, und bei 140 bis 150 Grad springt der Weg
+auf den anderen Ast - 40 bis 60 kcal/mol in einem Schritt, bei RHF und UHF
+gleichermassen. Daher kamen auch die frueheren "28 statt 65
+kcal/mol": die CH2-Gruppen knickten, statt sich zu verdrillen.
+
+Der Scan nimmt deshalb den zweiten Dieder um dieselbe Bindung mit
+(Haken "Ganze Gruppe drehen", Voreinstellung an). Die Seite sucht ihn sich
+selbst aus den Bindungen: unter den uebrigen Nachbarn der beiden Mittelatome
+das Paar, dessen Dieder jetzt am naechsten am gescannten liegt. Beide laufen
+mit demselben Wert. Gibt es keinen - etwa am O des Methanols -, dreht sich ein
+einzelnes Atom ohnehin ganz.
+
+- **xtb** faehrt beide im `$scan`-Block mit `mode=concerted`. Der Kern prueft
+  nach, dass der zweite wirklich mitgelaufen ist (die Feder koennte
+  nachgeben).
+- **PM6** kann nur festhalten, was in der Z-Matrix steht. Der Partner m-j-k-n
+  kommt gleich hinter die Bedingung: m an j, k, i (sein Geschwister, damit es
+  sich mitdreht) und n an k, j, m. Der Eintrag von n ist dann genau m-j-k-n,
+  und `SYMMETRY` (Funktion 3) setzt ihn dem gescannten gleich.
+
+Damit sind PM6 RHF und UHF-Singulett glatt und um 90 Grad spiegelsymmetrisch
+(Abweichung unter 0.002 kcal/mol). GFN2-xTB ist es bis 80 Grad; um 90 Grad
+selbst nicht, und das ist keine Frage der Bedingung mehr: dort kreuzen sich pi
+und pi*, und die geschlossenschalige Rechnung landet je nach Vorgeschichte auf
+der einen oder anderen Loesung (bei 100 Grad 63.2 oder 68.4 kcal/mol, je
+nachdem, welches `xtbrestart` herumlag). Fermi-Verschmierung (`--etemp 5000`)
+macht auch xtb glatt und symmetrisch (Abweichung 0.01), mit 57.5 kcal/mol -
+angeboten wird sie nicht.
+
+Das Kraftfeld hat keinen Inversionsterm. Auch mit beiden Diedern fest duerfen
+seine CH2-Gruppen pyramidal werden, und die Kurve wird nicht ganz
+symmetrisch; der Sprung ist aber weg (groesster Schritt 1.7 statt 6.4
+kcal/mol). Seine Barriere ist ohnehin ein Parameter (10 kcal/mol fuer jede
+Doppelbindung), kein Ergebnis.
 
 ### Einrichten auf bra08
 
@@ -331,11 +397,104 @@ letzte Zeile im Protokoll ist `gradient norm`, die Zusammenfassung mit
 also lokal pruefbar. Alles, was optimiert oder scannt, gehoert auf bra08 oder
 www2.
 
+### Frequenzen, Loesungsmittel, Eigenschaften
+
+Was der Dienst zusaetzlich liefert, und woher:
+
+| | GFN2-xTB | PM6 |
+|---|---|---|
+| Frequenzen | `--hess`, aus `g98.out` | `FORCE LET AUX`, aus `j.aux` |
+| IR-Intensitaet | km/mol | relativ (Frequenz mal Uebergangsdipol hoch zwei, staerkste = 100) |
+| Thermochemie | Nullpunktsenergie, G(298 K) | Nullpunktsenergie |
+| Loesungsmittel | ALPB (`--alpb`) | COSMO (`EPS=`) |
+| Dipol | jeder Lauf | jeder Lauf |
+| Ladungen | Mulliken | Mulliken (NDDO) - dort dasselbe wie Coulson |
+| offenschaliger Singulett | nein | UHF-Singulett |
+
+Die Seite zeigt Einheit, Ladungsart und Loesungsmodell so an, wie der Dienst
+sie nennt - dasselbe Prinzip wie bei der Energie.
+
+**Gerechnet wird an der Geometrie, wie sie ist**, nicht nach einer
+Optimierung (`--hess`, nicht `--ohess`). Wer den Scheitel eines Scans holt
+und dort Frequenzen rechnet, soll die eine imaginaere Schwingung sehen. Liegt
+die Geometrie nicht an einem stationaeren Punkt, kommt ein Hinweis mit -
+die Zahlen sehen dort trotzdem plausibel aus, und das ist das Gefaehrliche.
+
+**Stationaer heisst: der Optimierer derselben Methode haette aufgehoert.**
+Dieselbe Groesse, dieselbe Zahl, ohne Aufschlag - sonst bemaengelt die
+Frequenzrechnung eine gerade konvergierte Geometrie, oder sie schweigt, wo
+sie warnen muesste.
+
+| | Optimierer hoert auf bei | Frequenzrechnung prueft |
+|---|---|---|
+| Kraftfeld | groesste Gradientenkomponente < 0.05 kcal/mol/A (`KRAFT_SCHWELLE`) | dieselbe |
+| GFN2-xTB | `--opt normal`: Gradientennorm < 1e-3 Eh/a0 | `GRADIENT NORM` aus `--hess` |
+| PM6 | `GNORM=0.05` (ausdruecklich gesetzt) | `GRADIENT_NORM` aus `FORCE` |
+
+MOPACs Kriterium stand vorher still in PRECISE, das es nirgends ausdruckt;
+deshalb jetzt `GNORM`. Das xtb-Kriterium liest `kern_pruefen.py` aus der
+Ausgabe von xtb selbst nach, und fuer beide Methoden prueft es an vier
+Molekuelen: optimiert gilt als stationaer, die Kraftfeldgeometrie nicht.
+Zwangsbedingungen gehen nicht mit: xtb wuerde die Zwangsfeder sonst in die
+Hesse-Matrix einrechnen.
+
+Vier Dinge sind beim Einlesen nicht so, wie man sie erwartet. Alle sind
+nachgemessen und in `kern_pruefen.py` festgehalten:
+
+- **xtb schreibt in `g98.out` massengewichtete Moden**, obwohl das
+  Gaussian-Format kartesische verspricht. Erkennbar an der Biegeschwingung des
+  Wassers: O/H = 0.49 statt 0.12, und der Impuls bliebe nicht erhalten. Der
+  Kern teilt durch die Wurzel der Masse; danach stimmen xtb (-0.128) und PM6
+  (-0.126) ueberein.
+- **xtb druckt den Dipol halb in Debye**: in der Zeile `full:` ist nur der
+  Betrag in Debye, die drei Komponenten stehen in e a0.
+- **MOPAC dreht das Molekuel fuer FORCE in seine Hauptachsen.** Moden und
+  Dipol kaemen in einem anderen System zurueck als das Molekuel der Seite. Der
+  Kern dreht sie zurueck (Horns Quaternionenverfahren, aus
+  `ORIENTATION_ATOM_X`). `NOREOR` haette das Drehen verhindert, verdirbt aber
+  die Abtrennung von Translation und Rotation: Wasser bekam damit sechs
+  "Schwingungen" bei -9000 cm-1.
+- **MOPAC listet alle 3N Eigenwerte**, Translation und Rotation inklusive,
+  und abseits eines Minimums liegen die Rotationen bei einigen hundert cm-1 -
+  mitten zwischen echten Schwingungen. Getrennt wird deshalb nach der Gestalt
+  (Anteil im Raum der Starrkoerperbewegungen), nicht nach dem Betrag. Die
+  Seite macht es fuer das Kraftfeld genauso.
+
+**UHF-Singulett gibt es nur fuer PM6.** Fuer xtb nachgemessen: `--tblite
+--spinpol` mit null ungepaarten Elektronen bleibt beim H2 auf der
+geschlossenschaligen Loesung (bei 5 A -0.789613 Eh, mit und ohne). Ein
+Schalter ohne Wirkung waere schlimmer als keiner. MOPAC bricht die Symmetrie
+dagegen von selbst:
+
+| H2, PM6 | RHF | UHF-Singulett | `<S**2>` |
+|---|---|---|---|
+| 0.74 A | -25.4 | -25.4 | 0.000 |
+| 2.0 A | 154.6 | 100.2 | 0.946 |
+| 5.0 A | 238.1 | 104.2 | 1.000 |
+
+(kcal/mol). Die UHF-Kurve flacht ab, RHF laeuft davon - genau die
+Dissoziationskurve, um die es geht. Etwas Fermi-Verschmierung (`--etemp
+5000`) haette auch bei xtb die Kurve gesenkt, ist aber kein UHF und wurde
+deshalb nicht angeboten.
+
+**Kraftfeldfrequenzen** rechnet die Seite selbst: Hesse-Matrix aus zentralen
+Differenzen des analytischen Gradienten (0.005 A), massengewichtet,
+Translation und Rotation herausprojiziert, Jacobi-Diagonalisierung. Wasser
+1527/3705/3760 cm-1 (gemessen 1595/3657/3756), Ethan-Torsion 323 cm-1
+(gemessen 289), am ekliptischen Ethan 326i. IR-Intensitaeten gibt es nicht -
+das Kraftfeld kennt keine Ladungen -, die Striche sind dann gleich hoch, und
+das steht dabei. 120 Atome kosten etwa eine Sekunde.
+
+**Abspielen bewegt nur die Netze, nie die Atome.** Eine ausgelenkte
+Geometrie kann so nicht in einen Undo-Schritt, eine Datei oder eine Rechnung
+geraten. Schwingungen und Eigenschaften verfallen bei jeder Bearbeitung -
+sie gehoeren zu der Geometrie, an der gerechnet wurde.
+
 ### Grenzen
 
-GFN2-xTB ist eine Einzelreferenzmethode. Die Ethen-Barriere kommt mit 28 statt
-etwa 65 kcal/mol heraus - verdrilltes Ethen ist ein Diradikal, und dafuer ist
-die Methode nicht gemacht. Fuer die Lehre ist gerade das ein brauchbarer Punkt:
+GFN2-xTB ist eine Einzelreferenzmethode. Die Ethen-Barriere kommt mit 83 statt
+etwa 65 kcal/mol heraus, mit einem Knick bei 90 Grad - verdrilltes Ethen ist
+ein Diradikal, und dafuer ist die Methode nicht gemacht. Fuer die Lehre ist gerade das ein brauchbarer Punkt:
 Kraftfeld gar nichts, xtb qualitativ richtig und quantitativ daneben, und warum.
 
 ## Ausliefern auf www2
@@ -384,11 +543,13 @@ deshalb nicht nur, dass die Bedingung ihren Wert trifft, sondern auch, dass
 beim Verstellen alle Bindungen unveraendert bleiben und keine zwei Atome
 uebereinanderliegen.
 
-Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 144 Faelle:
+Startet Chrome ohne Fenster, laedt die echte `index.html` und prueft 189 Faelle:
 XYZ-Dialekte, analytische Gradienten gegen finite Differenzen, die Geometrien
 von Wasser, Methan, Benzol, Ethan, Ethen und Ethin, die Maussteuerung
-(Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo) und die
-Rechenzeit.
+(Klick gegen Ziehen, Bindung erzeugen, Ordnung erhoehen, Undo), die
+Schwingungsanalyse (3N-6 und 3N-5 Moden, kein Impuls in den Moden, genau eine
+imaginaere am ekliptischen Ethan, Abspielen laesst das Molekuel unberuehrt)
+und die Rechenzeit.
 
 Warum ein echter Browser und keine Attrappen: die beiden Fehler, die diese
 Pruefungen tatsaechlich gefunden haben - ein Vorzeichenfehler im
@@ -411,6 +572,7 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | `molbau.punktZeigen(n)` | Geometrie des n-ten Kurvenpunkts zurueckholen |
 | `molbau.energie()` | Kraftfeldenergie der aktuellen Geometrie |
 | `molbau.xyz()` | aktuelle Geometrie als XYZ |
+| `molbau.frequenzen()` | Kraftfeldfrequenzen, ohne Knopf |
 
 ## Was am Code haengt - keine Geschmacksfragen
 
@@ -444,6 +606,8 @@ In der Browserkonsole steht ausserdem `molbau` bereit:
 | **Ein Undo-Schritt fuers ganze Blaettern** | Wer die Kurve abfaehrt, klickt zwanzig Punkte an. Ein Schnappschuss je Klick raeumte den 60 Eintraege tiefen Stapel leer. Eine Sperre legt genau einen an und wird von jeder echten Bearbeitung wieder geloest - auch vom Laden eines Molekuels, sonst fuehrte Strg+Z auf das *vorige* Molekuel zurueck. |
 | **Erst anhalten, dann die Quelle bestimmen** | Ein Klick auf die Kurve haelt eine laufende Rechnung an, und deren Ende veroeffentlicht ihren Verlauf. Wer die Datenquelle vorher liest, greift danach auf den falschen Lauf zu. |
 | **Die Tabelle scrollt selbst, nicht per scrollIntoView** | Das scrollt den naechsten scrollbaren Vorfahren - hier die ganze Schublade, deren Kopfzeile und Graph dabei aus dem Bild wandern. |
+| **Beim Start steht der Rechner ausdruecklich auf dem Kraftfeld** | Der Browser stellt Formularfelder beim Neuladen wieder her, ohne `change` auszuloesen. Die Auswahl zeigte dann PM6, waehrend die Seite intern beim Kraftfeld stand - der Knopf hiess "Optimieren" und rechnete im Browser. `rechnerZuruecksetzen()` laeuft beim Start und bei `pageshow`, dazu `autocomplete="off"` an den Feldern. |
+| **`#ansicht` mit `min-height: 0` und `overflow: hidden`** | Die Leinwand hat die Pixelgroesse vom letzten `ansichtAnpassen()`. Ohne die beiden schrumpft die Ansicht nie darunter: geht die Schublade auf, schiebt sich `#mitte` unter sie, im schmalen Layout samt Seitenleiste (bis zu 193 px). Dazu im schmalen Layout `flex-shrink: 0` fuer die Abschnitte der Leiste, sonst laeuft ihr Inhalt ueber den naechsten. Eine Pruefung misst bei offener Schublade nach, dass sich nichts ueberdeckt. |
 | **Gruppe und Periode in den Elementdaten** | Aus der Ordnungszahl allein ist die Position im Periodensystem nicht ausrechenbar, ohne Lanthanoide und Actinoide von Hand zu behandeln. |
 
 ## Genauigkeit des Kraftfelds
@@ -468,7 +632,7 @@ Rechenzeit (gemessen, Apple Silicon): bei 120 Atomen kostet ein Kraftfeldschritt
 0.23 ms, die zwoelf Schritte je Bild also 2.7 ms - bei 16.7 ms fuer 60 Bilder je
 Sekunde bleibt reichlich Luft. Der van-der-Waals-Teil waechst quadratisch; bei
 etwa 500 Atomen ist die Grenze erreicht, und das ist deutlich mehr, als man mit
-der Maus baut. Der exportierte `coord` einer so gebauten Wassergeometrie laeuft durch
+der Maus baut. Eine so gebaute Wassergeometrie, von Hand als `coord` geschrieben, laeuft durch
 `define` und `dscf` (HF/def2-SVP: -75.95721 Hartree gegen -75.96120 an der
 SCF-optimierten Geometrie - der Unterschied ist genau das zu lange O-H).
 
@@ -480,4 +644,4 @@ SCF-optimierten Geometrie - der Unterschied ist genau das zu lange O-H).
   Bindungsordnungen erkannt, in denen jedes Ringatom drei Partner hat.
 - Metalle bekommen keine automatischen Wasserstoffe und keine geratenen
   Mehrfachbindungen; ihre Kraftfeldparameter sind grobe Ersatzwerte.
-- Ladung und Multiplizitaet gehen nur in den Export, nicht ins Kraftfeld.
+- Ladung und Multiplizitaet gehen nur in die Serverrechnungen, nicht ins Kraftfeld.

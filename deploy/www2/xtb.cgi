@@ -329,22 +329,8 @@ def main():
     # ein Auswahleintrag, der erst beim Rechnen zugibt, dass er nichts kann,
     # ist schlimmer als gar keiner.
     if art == "GET":
-        # Nachgesehen statt nachgeschlagen: ein Programm kann daliegen,
-        # ausfuehrbar sein und sich trotzdem nicht starten lassen. Was hier
-        # nicht startet, wird der Seite gar nicht erst angeboten.
-        zustand = kern.methoden_geprueft()
-        laeuft = {m: z[0] for m, z in zustand.items()}
-        fassungen = {m: z[1] for m, z in zustand.items() if z[0] and z[1]}
-        gruende = {m: z[1] for m, z in zustand.items() if not z[0] and z[1]}
-        antworten({"ok": True, "dienst": "bereit",
-                   "ziel": (fassungen.get("gfn2") or fassungen.get("pm6")
-                            or "Rechendienst"),
-                   "methoden": laeuft,
-                   "fassungen": fassungen,
-                   "gruende": gruende,
-                   "grenzen": {"atome": kern.MAX_ATOME,
-                               "sekunden": kern.MAX_SEKUNDEN,
-                               "punkte": kern.MAX_PUNKTE}})
+        # Was hier nicht startet, wird der Seite gar nicht erst angeboten.
+        antworten(kern.dienst_auskunft())
         return
 
     try:

@@ -115,7 +115,7 @@ class Dienst(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.pruefen():
             return
-        self._senden({"ok": True, "dienst": "bereit", "ziel": "bra08 (GFN2-xTB)"})
+        self._senden(KERN.dienst_auskunft())
 
     def do_POST(self):
         if not self.pruefen():

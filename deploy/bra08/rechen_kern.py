@@ -75,8 +75,24 @@ MOPAC, MOPAC_VERSUCHT = programm_suchen("mopac", [
 
 # Welche Methoden auf diesem Rechner *liegen*. Gefunden heisst noch nicht
 # lauffaehig - dazu programm_laeuft().
+# Welche Methoden der Dienst anbietet. GFN2-xTB ist abgeschaltet: seine
+# geschlossenschalige Rechnung springt an Bindungsbruechen zwischen zwei
+# Loesungen (verdrilltes Ethen bei 90 Grad: 63 oder 68 kcal/mol, je nach
+# Vorgeschichte), und einen UHF-Singulett, der das auffinge, hat xtb nicht.
+# PM6 mit UHF-Singulett deckt dieselben Lehrbeispiele ab und ist dort glatt.
+# Der Code bleibt; MOLBAU_METHODEN=gfn2,pm6 schaltet xtb wieder ein.
+METHODEN_AN = [m.strip() for m in os.environ.get("MOLBAU_METHODEN", "pm6").split(",")
+               if m.strip() in ("gfn2", "pm6")]
+
+
 def methoden():
-    return {"gfn2": bool(XTB), "pm6": bool(MOPAC)}
+    return {"gfn2": bool(XTB) and "gfn2" in METHODEN_AN,
+            "pm6": bool(MOPAC) and "pm6" in METHODEN_AN}
+
+
+def mit_xtb(text):
+    """Den Verweis auf xtb nur anhaengen, wenn es xtb hier auch gibt."""
+    return text + " Mit GFN2-xTB geht es." if "gfn2" in METHODEN_AN else text
 
 
 def suchbericht(versucht):
@@ -152,6 +168,9 @@ def methoden_geprueft():
     for schluessel, pfad, umgebung, versucht, skript in (
             ("gfn2", XTB, {"XTBPATH": XTBPATH or ""}, XTB_VERSUCHT, "xtb"),
             ("pm6", MOPAC, None, MOPAC_VERSUCHT, "mopac")):
+        if schluessel not in METHODEN_AN:
+            raus[schluessel] = (False, "auf diesem Dienst abgeschaltet")
+            continue
         laeuft, text = programm_laeuft(pfad, umgebung, versucht)
         if not laeuft and not pfad:
             # Den naechsten Schritt gleich mitliefern. Wer diese Meldung im
@@ -164,6 +183,36 @@ def methoden_geprueft():
 
 MAX_ATOME    = 100          # darueber wird es fuer einen Webdienst zu teuer
 MAX_PUNKTE   = 60           # Scanpunkte
+# Frequenzen kosten mehr als alles andere: beide Programme bilden die
+# Hesse-Matrix numerisch, aus 6N Gradienten. Bei 100 Atomen sind das 600
+# Rechnungen in einem Auftrag - auf www2 mit einem Thread und einer Minute
+# ist das zu viel. Einstellbar, weil bra08 mehr vertraegt.
+MAX_ATOME_FREQ = int(os.environ.get("MOLBAU_ATOME_FREQ", "60"))
+
+# Implizite Loesungsmittel. Schluessel -> (Name fuer xtb --alpb,
+# Dielektrizitaetskonstante fuer MOPAC EPS=). Nur diese Liste: der Name geht
+# als Argument an xtb, und auf eine Kommandozeile kommt nichts, was nicht
+# hier steht. Die Seite fuehrt dieselben Schluessel.
+#
+# Die beiden Modelle sind nicht dasselbe: ALPB (xtb) ist ein linearisiertes
+# Poisson-Boltzmann-Modell mit eigens an GFN2 angepassten Parametern je
+# Loesungsmittel, COSMO (MOPAC) ein Leiter-Kontinuum, das nur die
+# Dielektrizitaetskonstante kennt. Toluol und Benzol sind fuer COSMO damit
+# fast dasselbe, fuer ALPB nicht.
+LOESUNGSMITTEL = {
+    "wasser":        ("water",        78.36),
+    "dmso":          ("dmso",         46.83),
+    "acetonitril":   ("acetonitrile", 35.69),
+    "methanol":      ("methanol",     32.61),
+    "ethanol":       ("ethanol",      24.85),
+    "aceton":        ("acetone",      20.49),
+    "dichlormethan": ("ch2cl2",        8.93),
+    "thf":           ("thf",           7.43),
+    "chloroform":    ("chcl3",         4.71),
+    "toluol":        ("toluene",       2.37),
+    "benzol":        ("benzene",       2.27),
+    "hexan":         ("hexane",        1.88),
+}
 # Harte Wanduhr-Grenze je Auftrag. Auf bra08 duerfen es 120 s sein, auf einem
 # Webserver, der zwanzig anderen Einrichtungen gehoert, deutlich weniger -
 # deshalb einstellbar statt eingemauert.
@@ -207,6 +256,25 @@ ELEMENTE = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
 Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb
 Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt
 Au Hg Tl Pb Bi Po At Rn""".split())
+
+# Mittlere Atommassen in u, in der Reihenfolge der Ordnungszahl. Gebraucht,
+# um massengewichtete Normalkoordinaten in kartesische Auslenkungen
+# umzurechnen - xtb schreibt in g98.out die massengewichteten, obwohl das
+# Gaussian-Format kartesische verspricht (nachgemessen an der Biegeschwingung
+# des Wassers: O/H = 0.49 statt 0.12, und der Impuls bliebe nicht erhalten).
+MASSEN = dict(zip("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
+Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb
+Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt
+Au Hg Tl Pb Bi Po At Rn""".split(), [
+    1.008, 4.0026, 6.94, 9.0122, 10.81, 12.011, 14.007, 15.999, 18.998, 20.180,
+    22.990, 24.305, 26.982, 28.085, 30.974, 32.06, 35.45, 39.948, 39.098, 40.078,
+    44.956, 47.867, 50.942, 51.996, 54.938, 55.845, 58.933, 58.693, 63.546, 65.38,
+    69.723, 72.630, 74.922, 78.971, 79.904, 83.798, 85.468, 87.62, 88.906, 91.224,
+    92.906, 95.95, 97.0, 101.07, 102.91, 106.42, 107.87, 112.41, 114.82, 118.71,
+    121.76, 127.60, 126.90, 131.29, 132.91, 137.33, 138.91, 140.12, 140.91, 144.24,
+    145.0, 150.36, 151.96, 157.25, 158.93, 162.50, 164.93, 167.26, 168.93, 173.05,
+    174.97, 178.49, 180.95, 183.84, 186.21, 190.23, 192.22, 195.08, 196.97, 200.59,
+    204.38, 207.2, 208.98, 209.0, 210.0, 222.0]))
 
 TYPEN = {"abstand": ("distance", 2), "winkel": ("angle", 3), "dieder": ("dihedral", 4)}
 
@@ -312,6 +380,50 @@ def zwaenge_pruefen(roh, natome):
         if len(set(nummern)) != len(nummern):
             raise Fehler("dieselbe Atomnummer mehrfach in einer Bedingung")
         raus.append((name, nummern, zahl(z.get("wert"), "Sollwert", -1e3, 1e3)))
+    return raus
+
+
+def gleichschritt_pruefen(roh, nr, zwaenge):
+    """Bedingungen, die beim Scan im Gleichschritt mitlaufen: dieselben Werte
+    wie die gescannte, an jedem Punkt.
+
+    Wozu: ein einzelner Diederwinkel H-C-C-H dreht ein Ethen nicht. Beide
+    Programme halten ihn ein, indem sie das eine H aus der Ebene biegen und
+    den Rest stehen lassen - der andere Dieder H-C-C-H bleibt bei 0 Grad, die
+    Winkelsumme am C faellt auf 332 Grad, und bei 140 bis 150 Grad springt der
+    Weg auf den anderen Ast: 40 bis 60 kcal/mol in einem Schritt, bei RHF,
+    und UHF gleichermassen (nachgemessen). Die Verdrillung ist erst
+    mit dem zweiten Dieder um dieselbe Bindung festgelegt.
+
+    Deshalb nur Diederwinkel, und nur solche um dieselbe mittlere Bindung.
+    Andere Paare im Gleichschritt zu fahren mag xtb koennen; was es bedeutet,
+    waere aber Zufall. Die Atomfolge wird auf j-k der gescannten ausgerichtet
+    (ein Dieder ist rueckwaerts gelesen derselbe).
+    """
+    if not roh:
+        return []
+    if not isinstance(roh, list) or len(roh) > 3:
+        raise Fehler("hoechstens drei Bedingungen im Gleichschritt")
+    name, idx, _w = zwaenge[nr]
+    if name != "dihedral":
+        raise Fehler("Im Gleichschritt laufen nur Diederwinkel mit.")
+    raus = []
+    for k in roh:
+        if not isinstance(k, int) or not (0 <= k < len(zwaenge)) or k == nr or k in raus:
+            raise Fehler("Gleichschritt verweist auf keine passende Bedingung")
+        n2, i2, w2 = zwaenge[k]
+        if n2 != "dihedral":
+            raise Fehler("Im Gleichschritt laufen nur Diederwinkel mit.")
+        if i2[1:3] == idx[2:0:-1]:
+            i2 = list(reversed(i2))
+        if i2[1:3] != idx[1:3]:
+            raise Fehler("Im Gleichschritt laufen nur Diederwinkel um dieselbe "
+                         "Bindung mit.")
+        if i2[0] == idx[0] or i2[3] == idx[3]:
+            raise Fehler("Der mitlaufende Diederwinkel braucht zwei andere "
+                         "Endatome als der gescannte.")
+        zwaenge[k] = (n2, i2, w2)
+        raus.append(k)
     return raus
 
 
@@ -457,6 +569,422 @@ def wbo_lesen(pfad):
     return raus
 
 
+# --- Eigenschaften: Dipol, Ladungen, Schwingungen ----------------------------
+def xtb_dipol(text):
+    """[x, y, z, Betrag] in Debye, oder None.
+
+    xtb druckt den Dipol bei jedem Lauf, zweimal: "q only" ist nur der Anteil
+    der Punktladungen, "full" der ganze. Genommen wird der letzte Block -
+    bei einer Optimierung gehoert er zur Endgeometrie.
+
+    Vorsicht mit der Kopfzeile "x y z tot (Debye)": in Debye ist nur der
+    Betrag. Die Komponenten stehen in atomaren Einheiten (e a0) - beim
+    Wasser 0.894 neben 2.271, und 0.894 * 2.5417 = 2.271.
+    """
+    teil = text.rsplit("molecular dipole:", 1)
+    if len(teil) < 2:
+        return None
+    m = re.search(r"full:\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)",
+                  teil[1])
+    if not m:
+        return None
+    return [round(float(m.group(k)) * DEBYE_JE_AU, 3) for k in (1, 2, 3)] + [float(m.group(4))]
+
+
+DEBYE_JE_AU = 2.541746
+
+
+def ladungen_lesen(pfad, natome):
+    """Die Datei charges: eine Ladung je Zeile, in Eingabereihenfolge."""
+    try:
+        q = [float(z.split()[0]) for z in (lesen(pfad) or "").splitlines() if z.strip()]
+    except ValueError:
+        return None
+    return [round(x, 4) for x in q] if len(q) == natome else None
+
+
+def mode_normieren(verschiebung):
+    """Ein Normalmode als [[dx,dy,dz], ...], groesste Atomauslenkung 1.
+
+    Die beiden Programme normieren verschieden - xtb kartesisch auf 1,
+    MOPAC massengewichtet. Fuer die Seite zaehlt nur die Gestalt, die
+    Amplitude stellt sie selbst ein; so sieht dieselbe Schwingung aus
+    beiden Quellen gleich gross aus.
+    """
+    groesste = max(math.sqrt(dt(d, d)) for d in verschiebung) or 1.0
+    return [[round(x / groesste, 4) for x in d] for d in verschiebung]
+
+
+def g98_lesen(text, symbole):
+    """g98.out von xtb --hess in [{freq, ir, mode}, ...].
+
+    Gaussian-Format: je drei Schwingungen ein Block, erst die Kopfzeilen
+    ("Frequencies --", "IR Inten --"), dann eine Zeile je Atom mit drei mal
+    x y z. Translation und Rotation hat xtb schon herausgenommen.
+    Imaginaere Frequenzen stehen dort negativ, und so bleiben sie.
+
+    Die Vektoren sind massengewichtet (siehe MASSEN) und werden hier durch
+    die Wurzel der Masse geteilt.
+    """
+    natome = len(symbole)
+    wurzel = [math.sqrt(MASSEN[x]) for x in symbole]
+    z = text.split("\n")
+    raus, i = [], 0
+    while i < len(z):
+        if not z[i].strip().startswith("Frequencies --"):
+            i += 1
+            continue
+        freq = [float(x) for x in z[i].split("--", 1)[1].split()]
+        ir, j = [], i + 1
+        while j < len(z) and not z[j].strip().startswith("Atom"):
+            if z[j].strip().startswith("IR Inten"):
+                ir = [float(x) for x in z[j].split("--", 1)[1].split()]
+            j += 1
+        moden = [[] for _ in freq]
+        for a in range(natome):
+            t = z[j + 1 + a].split() if j + 1 + a < len(z) else []
+            if len(t) != 2 + 3 * len(freq):
+                moden = None                 # abgeschnitten: Block verwerfen
+                break
+            for k in range(len(freq)):
+                moden[k].append([float(x) / wurzel[a] for x in t[2 + 3*k:5 + 3*k]])
+        if moden:
+            for k, f in enumerate(freq):
+                raus.append({"freq": round(f, 2),
+                             "ir": round(ir[k], 4) if k < len(ir) else None,
+                             "mode": mode_normieren(moden[k])})
+        i = j + 1 + natome
+    return raus
+
+
+def xtb_thermo(text):
+    """Nullpunktsenergie und freie Enthalpie (RRHO, 298.15 K) in Hartree."""
+    raus = {}
+    for name, muster in (("nullpunkt", r"zero point energy\s+(-?\d+\.\d+)"),
+                         ("g", r"TOTAL FREE ENERGY\s+(-?\d+\.\d+)"),
+                         ("imaginaer", r"# imaginary freq\.\s+(\d+)")):
+        m = re.findall(muster, text)
+        if m:
+            raus[name] = int(m[-1]) if name == "imaginaer" else float(m[-1])
+    return raus
+
+
+def gestreckt(koord):
+    """Liegen alle Atome auf einer Geraden? Dann gibt es 3N-5 Schwingungen."""
+    if len(koord) <= 2:
+        return True
+    a = koord[0]
+    b = max(koord[1:], key=lambda p: abstand(a, p))
+    achse = sub(b, a)
+    lang = betrag(achse)
+    return all(betrag(cr(sub(p, a), achse)) / lang < 1e-3 for p in koord)
+
+
+def jacobi(a):
+    """Eigenwerte und -vektoren (Spalten) einer kleinen symmetrischen Matrix.
+
+    Ohne numpy, siehe oben. Gebraucht fuer 4x4 (Drehung) und fuer die
+    Trennung von Schwingung und Starrkoerperbewegung - beides klein.
+    """
+    n = len(a)
+    a = [r[:] for r in a]
+    v = [[float(i == j) for j in range(n)] for i in range(n)]
+    for _durchgang in range(100):
+        aus = sum(a[i][j] ** 2 for i in range(n) for j in range(n) if i != j)
+        if aus < 1e-22:
+            break
+        for p in range(n):
+            for q in range(p + 1, n):
+                if abs(a[p][q]) < 1e-300:
+                    continue
+                th = (a[q][q] - a[p][p]) / (2 * a[p][q])
+                t = (1.0 if th >= 0 else -1.0) / (abs(th) + math.sqrt(th * th + 1))
+                c = 1 / math.sqrt(t * t + 1)
+                s = t * c
+                for k in range(n):
+                    akp, akq = a[k][p], a[k][q]
+                    a[k][p], a[k][q] = c * akp - s * akq, s * akp + c * akq
+                for k in range(n):
+                    apk, aqk = a[p][k], a[q][k]
+                    a[p][k], a[q][k] = c * apk - s * aqk, s * apk + c * aqk
+                for k in range(n):
+                    vkp, vkq = v[k][p], v[k][q]
+                    v[k][p], v[k][q] = c * vkp - s * vkq, s * vkp + c * vkq
+    return [a[i][i] for i in range(n)], v
+
+
+def drehung_finden(von, nach):
+    """Drehmatrix R mit nach_i - Schwerpunkt ~ R (von_i - Schwerpunkt).
+
+    Horns Quaternionenverfahren: der Eigenvektor zum groessten Eigenwert
+    einer 4x4-Matrix ist die beste Drehung. Gebraucht, weil MOPAC fuer
+    FORCE das Molekuel in seine Hauptachsen dreht - die Schwingungen kaemen
+    sonst in einem anderen Koordinatensystem zurueck als das Molekuel der
+    Seite, und die Pfeile zeigten ins Leere. NOREOR verhindert das Drehen,
+    verdirbt aber die Abtrennung von Translation und Rotation (nachgemessen:
+    Wasser bekam sechs "Schwingungen" bei -9000 cm-1).
+    """
+    n = len(von)
+    cv = [sum(p[k] for p in von) / n for k in range(3)]
+    cn = [sum(p[k] for p in nach) / n for k in range(3)]
+    S = [[sum((von[i][x] - cv[x]) * (nach[i][y] - cn[y]) for i in range(n))
+          for y in range(3)] for x in range(3)]
+    (xx, xy, xz), (yx, yy, yz), (zx, zy, zz) = S
+    N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx],
+         [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+         [zx - xz, xy + yx, -xx + yy - zz, yz + zy],
+         [xy - yx, zx + xz, yz + zy, -xx - yy + zz]]
+    w, v = jacobi(N)
+    k = max(range(4), key=lambda i: w[i])
+    q0, qx, qy, qz = (v[i][k] for i in range(4))
+    return [[q0*q0 + qx*qx - qy*qy - qz*qz, 2*(qx*qy - q0*qz), 2*(qx*qz + q0*qy)],
+            [2*(qy*qx + q0*qz), q0*q0 - qx*qx + qy*qy - qz*qz, 2*(qy*qz - q0*qx)],
+            [2*(qz*qx - q0*qy), 2*(qz*qy + q0*qx), q0*q0 - qx*qx - qy*qy + qz*qz]]
+
+
+def drehen(R, d):
+    return [sum(R[i][k] * d[k] for k in range(3)) for i in range(3)]
+
+
+def aux_lesen(text):
+    """MOPACs .aux-Datei in {SCHLUESSEL: [Werte]}.
+
+    Die Datei ist fuer Programme gedacht: "NAME:EINHEIT[anzahl]=" und dann
+    die Werte, notfalls ueber mehrere Zeilen, bis zum naechsten Namen.
+    Zahlen in Fortran-Schreibweise (0.5D+01). Was keine Zahl ist, bleibt Text.
+    """
+    raus, schluessel = {}, None
+    for zeile in text.split("\n"):
+        if zeile.strip().startswith("#"):
+            continue
+        m = re.match(r"^\s*([A-Z][A-Z0-9_.]*)(?::[^\[=]*)?(?:\[\d+\])?=(.*)$", zeile)
+        if m:
+            schluessel, rest = m.group(1), m.group(2)
+            raus[schluessel] = []
+        elif schluessel is None:
+            continue
+        else:
+            rest = zeile
+        for t in rest.split():
+            try:
+                raus[schluessel].append(float(t.replace("D", "E")))
+            except ValueError:
+                raus[schluessel].append(t)
+    return raus
+
+
+# --- Optimierungsverlauf -----------------------------------------------------
+# Beide Programme schreiben je Optimierungszyklus Energie, Gradientennorm und
+# Geometrie mit: MOPAC mit AUX in die .aux-Datei (HEAT_OF_FORM_UPDATED,
+# GRADIENT_NORM_UPDATED, ATOM_X_UPDATED), xtb nach xtbopt.log. Die Seite
+# zeigt daraus dieselbe Kurve wie beim Kraftfeld - mit anklickbaren Punkten.
+#
+# Gedeckelt, weil die Antwort sonst mit der Atomzahl mal der Zyklenzahl
+# waechst: bei 100 Atomen und 300 Zyklen waeren es 900 kB. Ausgeduennt wird
+# gleichmaessig, der erste und der letzte Zyklus bleiben immer.
+MAX_VERLAUF = 120
+
+
+def aux_verlauf(text, natome):
+    """[(Bildungsenthalpie, Gradientennorm, [[x,y,z], ...]), ...] je Zyklus.
+
+    Die Schluessel kommen je Zyklus wieder; aux_lesen() behielte nur den
+    letzten. Deshalb wird erst an HEAT_OF_FORM_UPDATED zerlegt.
+    """
+    raus = []
+    for teil in re.split(r"(?m)^\s*(?=HEAT_OF_FORM_UPDATED)", text)[1:]:
+        a = aux_lesen(teil)
+        e = [x for x in a.get("HEAT_OF_FORM_UPDATED", []) if isinstance(x, float)]
+        g = [x for x in a.get("GRADIENT_NORM_UPDATED", []) if isinstance(x, float)]
+        x = [v for v in a.get("ATOM_X_UPDATED", []) if isinstance(v, float)]
+        if not e or len(x) != 3 * natome:
+            continue                      # abgeschnitten: Zyklus verwerfen
+        raus.append((e[0], g[0] if g else None, [x[3*i:3*i + 3] for i in range(natome)]))
+    return raus
+
+
+def xtb_verlauf(text, natome):
+    """Dasselbe aus xtbopt.log: Mehrbild-XYZ, "energy: ... gnorm: ..." als
+    Kommentar. Die Gradientennorm steht in Eh/a0."""
+    bilder = bilder_lesen(text, natome)
+    gnorm = [float(x) for x in re.findall(r"gnorm:\s*(\d+\.\d+)", text)]
+    if len(gnorm) != len(bilder):
+        gnorm = [None] * len(bilder)
+    return [(e, g, k) for (e, k), g in zip(bilder, gnorm)]
+
+
+def verlauf_packen(zyklen, reihenfolge=None):
+    """Fuer die Antwort: hoechstens MAX_VERLAUF Zyklen, Schritt 1-basiert.
+    reihenfolge: bei einer Z-Matrix die Platzbelegung, siehe zurueck_ordnen."""
+    n = len(zyklen)
+    if not n:
+        return []
+    if n <= MAX_VERLAUF:
+        wahl = list(range(n))
+    else:
+        wahl = sorted({round(i * (n - 1) / (MAX_VERLAUF - 1)) for i in range(MAX_VERLAUF)})
+    raus = []
+    for i in wahl:
+        e, g, k = zyklen[i]
+        if reihenfolge:
+            k = zurueck_ordnen(k, reihenfolge)
+        raus.append({"schritt": i + 1, "energie": e, "gradient": g,
+                     "koord": [round(v, 5) for p in k for v in p]})
+    return raus
+
+
+def starrkoerper(koord, massen):
+    """Orthonormale Basis der Translationen und Rotationen, massengewichtet."""
+    n = len(koord)
+    M = sum(massen)
+    c = [sum(massen[i] * koord[i][k] for i in range(n)) / M for k in range(3)]
+    roh = []
+    for k in range(3):
+        roh.append([math.sqrt(massen[i]) * (1.0 if j == k else 0.0)
+                    for i in range(n) for j in range(3)])
+    for k in range(3):
+        e = [0.0, 0.0, 0.0]
+        e[k] = 1.0
+        roh.append([math.sqrt(massen[i]) * cr(e, sub(koord[i], c))[j]
+                    for i in range(n) for j in range(3)])
+    basis = []
+    for v in roh:                                  # Gram-Schmidt
+        for b in basis:
+            s = sum(x * y for x, y in zip(v, b))
+            v = [x - s * y for x, y in zip(v, b)]
+        lang = math.sqrt(sum(x * x for x in v))
+        if lang > 1e-6:                            # gestreckt: eine Rotation weniger
+            basis.append([x / lang for x in v])
+    return basis
+
+
+def mopac_schwingungen(aux, koord):
+    """Schwingungen aus der .aux-Datei, im Koordinatensystem der Seite.
+
+    Drei Dinge sind dabei nicht so, wie man sie erwartet (alles am Wasser
+    und Ethan nachgemessen):
+
+    - MOPAC listet alle 3N Eigenwerte, die sechs fuer Translation und
+      Rotation eingeschlossen. Getrennt wird nach der Gestalt, nicht nach dem
+      Betrag: abseits eines stationaeren Punktes liegen die Rotationen bei
+      einigen hundert cm-1, mitten zwischen echten Schwingungen.
+    - NORMAL_MODES ist massengewichtet. Die kartesische Auslenkung ist der
+      Vektor geteilt durch die Wurzel der Masse - ohne das schwingt in
+      C-H-Moden der Kohlenstoff mehr als der Wasserstoff.
+    - Das Molekuel ist dabei in seine Hauptachsen gedreht
+      (ORIENTATION_ATOM_X); zurueckgedreht wird mit drehung_finden().
+
+    Die Intensitaet: MOPAC gibt ein Uebergangsdipolmoment, keine
+    Absorption in km/mol. Proportional zur Absorption ist Frequenz mal
+    dessen Quadrat; zurueck geht das auf das staerkste Band = 100 bezogen,
+    mit der Einheit "relativ".
+    """
+    n = len(koord)
+    n3 = 3 * n
+    freq = [x for x in aux.get("VIB._FREQ", []) if isinstance(x, float)]
+    roh = [x for x in aux.get("NORMAL_MODES", []) if isinstance(x, float)]
+    massen = [x for x in aux.get("ISOTOPIC_MASSES", []) if isinstance(x, float)]
+    lage = [x for x in aux.get("ORIENTATION_ATOM_X", []) if isinstance(x, float)]
+    tdip = [x for x in aux.get("VIB._T_DIP", []) if isinstance(x, float)]
+    if not freq or len(roh) != len(freq) * n3 or len(massen) != n or len(lage) != n3:
+        return None
+    lage = [lage[3*i:3*i + 3] for i in range(n)]
+    basis = starrkoerper(lage, massen)
+    moden = []
+    for k, f in enumerate(freq):
+        v = roh[k * n3:(k + 1) * n3]
+        lang = math.sqrt(sum(x * x for x in v)) or 1.0
+        v = [x / lang for x in v]
+        anteil = sum(sum(x * y for x, y in zip(v, b)) ** 2 for b in basis)
+        moden.append((anteil, k, f, v))
+    # Die Starrkoerperbewegungen sind die mit dem groessten Anteil daran.
+    zahl_starr = 5 if gestreckt(koord) else 6
+    moden.sort(key=lambda t: -t[0])
+    echt = sorted(moden[zahl_starr:], key=lambda t: t[2])
+    R = drehung_finden(lage, koord)
+    raus = []
+    for _anteil, k, f, v in echt:
+        d = [drehen(R, [v[3*i + j] / math.sqrt(massen[i]) for j in range(3)])
+             for i in range(n)]
+        raus.append({"freq": round(f, 2),
+                     "ir": abs(f) * tdip[k] ** 2 if k < len(tdip) else None,
+                     "mode": mode_normieren(d)})
+    staerkste = max([s["ir"] for s in raus if s["ir"] is not None] or [0])
+    for s in raus:
+        if s["ir"] is not None:
+            s["ir"] = round(100.0 * s["ir"] / staerkste, 2) if staerkste else 0.0
+    return raus, R
+
+
+def mopac_dipol(text):
+    """[x, y, z, Betrag] in Debye aus der SUM-Zeile der letzten Dipoltabelle."""
+    m = re.findall(r"^\s*SUM\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)",
+                   text, re.M)
+    return [float(x) for x in m[-1]] if m else None
+
+
+def mopac_ladungen(text, natome):
+    """Die letzte Tabelle NET ATOMIC CHARGES, in der Reihenfolge der Eingabe.
+
+    Bei einer Z-Matrix-Eingabe ist das die Z-Matrix-Reihenfolge - der
+    Aufrufer ordnet dann zurueck.
+    """
+    teil = text.rsplit("NET ATOMIC CHARGES", 1)
+    if len(teil) < 2:
+        return None
+    q = []
+    for zeile in teil[1].split("\n")[1:]:
+        t = zeile.split()
+        if len(t) >= 3 and t[0].isdigit():
+            try:
+                q.append(round(float(t[2]), 4))
+            except ValueError:
+                break
+        elif q:
+            break
+    return q if len(q) == natome else None
+
+
+def mopac_s2(text):
+    """<S**2> eines UHF-Laufs, oder None. 0 heisst: die Symmetrie ist nicht
+    gebrochen, und UHF ist dasselbe wie RHF geblieben."""
+    m = re.findall(r"\(S\*\*2\)\s*=\s*(-?\d+\.\d+)", text)
+    return float(m[-1]) if m else None
+
+
+# Wann eine Geometrie stationaer ist, entscheidet eine Zahl je Programm - und
+# zwar dieselbe, mit der dessen Optimierer aufhoert. Waeren es zwei, bekaeme
+# man nach einer ordentlich konvergierten Optimierung zu hoeren, die Geometrie
+# sei kein stationaerer Punkt (oder umgekehrt keinen Hinweis, wo einer
+# hingehoert). Beide Programme rechnen die Hesse-Matrix, wo man sie hinstellt;
+# abseits eines stationaeren Punktes sehen die Frequenzen trotzdem plausibel
+# aus, und das ist das Gefaehrliche.
+#
+# xtb: Optimierungsstufe "normal", Kriterium 1e-3 Eh/a0 auf die Norm des
+# kartesischen Gradienten - xtb druckt es beim Optimieren als
+# "grad. convergence" und meldet in --hess dieselbe Groesse als GRADIENT NORM
+# (nachgemessen: Ethanol 0.000459 nach --opt, 0.000459 in --hess).
+#
+# MOPAC: GNORM ausdruecklich gesetzt, statt das Kriterium PRECISE zu
+# ueberlassen - das druckt MOPAC nirgends aus, und eine Zahl, die man nicht
+# kennt, kann man nicht zweimal verwenden. 0.05 kcal/mol/A liegt nahe bei dem,
+# was PRECISE ergab (0.001 bis 0.03), und FORCE misst danach mit
+# GRADIENT_NORM dieselbe Norm (nachgemessen: GNORM=0.1 gibt 0.07 bis 0.09).
+XTB_OPT_STUFE = "normal"
+MOPAC_GNORM = 0.05
+STATIONAER = {"Eh": 1e-3, "kcal/mol": MOPAC_GNORM}   # Eh/a0 bzw. kcal/mol/A
+
+
+def hinweis_gradient(norm, einheit):
+    if norm is None or norm < STATIONAER[einheit]:
+        return None
+    e = "Eh/a0" if einheit == "Eh" else "kcal/mol/A"
+    return ("Die Geometrie ist kein stationaerer Punkt (Gradient %.2g %s, der "
+            "Optimierer hoert bei %.2g auf). Die Frequenzen gelten nur an einem "
+            "Minimum oder Sattelpunkt - erst mit derselben Methode optimieren."
+            % (norm, e, STATIONAER[einheit]))
+
+
 # =============================================================================
 # MOPAC / PM6
 # =============================================================================
@@ -519,16 +1047,33 @@ def bezugsatome(n, gesetzt, koord):
     return A, B, C
 
 
-def zmatrix_bauen(symbole, koord, fest):
+def zmatrix_bauen(symbole, koord, fest, partner=None):
     """(Reihenfolge, Zeilen) - Z-Matrix, in der die Bedingung ein Eintrag ist.
 
     fest sind die 2, 3 oder 4 Atomindizes der Bedingung (0-basiert) in der
     Reihenfolge i, j, k, l. Reihenfolge[p] ist das Atom, das an Z-Matrix-Platz
     p steht - damit wird alles, was MOPAC zurueckgibt, wieder in die
     Reihenfolge der Seite gebracht.
+
+    partner = (m, n): ein zweiter Dieder m-j-k-n um dieselbe Bindung, der beim
+    Scan im Gleichschritt mitlaufen soll. Dann kommen m und n gleich hinter
+    die Bedingung, mit festen Bezuegen: m an j, k, i und n an k, j, m. Der
+    Eintrag von n ist damit der Dieder n-k-j-m, also m-j-k-n rueckwaerts - und
+    den kann MOPAC per SYMMETRY dem Eintrag von i gleichsetzen.
+
+    m bezieht sich auf i, sein Geschwister am selben Atom, und nicht auf l am
+    anderen Ende: so dreht es sich mit, wenn der Scan i weiterrueckt, und
+    jeder Punkt beginnt mit einer ganz gedrehten Gruppe statt mit einem
+    zurueckgelassenen Atom, das der Optimierer erst nachholen muss.
     """
     m = len(fest)
     reihenfolge = list(reversed(fest))
+    bezug = {}
+    if partner:
+        pm, pn = partner
+        i, j, k, l = fest
+        reihenfolge += [pm, pn]
+        bezug = {pm: (j, k, i), pn: (k, j, pm)}
     rest = [i for i in range(len(symbole)) if i not in reihenfolge]
     # Der Naehe nach anhaengen statt in Eingabereihenfolge: so liegen die
     # Bezugsatome beieinander, und die Winkel bleiben gutartig.
@@ -546,6 +1091,8 @@ def zmatrix_bauen(symbole, koord, fest):
             A = reihenfolge[p-1] if p >= 1 else None
             B = reihenfolge[p-2] if p >= 2 else None
             C = reihenfolge[p-3] if p >= 3 else None
+        elif a in bezug:
+            A, B, C = bezug[a]
         else:
             A, B, C = bezugsatome(a, reihenfolge[:p], koord)
         zeilen.append({
@@ -570,24 +1117,33 @@ def zmatrix_pruefen(zeilen, m):
     """
     for z in zeilen[1:m]:
         if z["rb"] and not (2.0 < z["w"] < 178.0):
-            raise Fehler("Die Bedingung laeuft ueber ein gestrecktes Stueck "
+            raise Fehler(mit_xtb("Die Bedingung laeuft ueber ein gestrecktes Stueck "
                          "des Molekuels (Winkel %.1f Grad). Dort ist sie nicht "
                          "definiert - PM6 haelt Bedingungen hart und braucht "
-                         "dafuer eine Z-Matrix. Mit GFN2-xTB geht es." % z["w"])
+                         "dafuer eine Z-Matrix." % z["w"]))
 
 
-def mopac_eingabe(kopf, titel, zeilen, freigabe):
-    """MOPAC-Eingabe aus Z-Matrix-Zeilen. freigabe(p, feld) -> 0, 1 oder -1."""
+def mopac_eingabe(kopf, titel, zeilen, freigabe, symmetrie=()):
+    """MOPAC-Eingabe aus Z-Matrix-Zeilen. freigabe(p, feld) -> 0, 1 oder -1.
+
+    symmetrie: (Bezugsplatz, Funktion, abhaengiger Platz), 1-basiert, als
+    SYMMETRY-Block hinter der Geometrie. Funktion 3 heisst: der Dieder des
+    abhaengigen Atoms ist der des Bezugsatoms.
+    """
     aus = [kopf, " " + titel, ""]
     for p, z in enumerate(zeilen):
         aus.append(" %-3s %14.8f %2d %14.8f %2d %14.8f %2d %4d %4d %4d"
                    % (z["sym"], z["r"], freigabe(p, "r"),
                       z["w"], freigabe(p, "w"), z["d"], freigabe(p, "d"),
                       z["ra"], z["rb"], z["rc"]))
+    if symmetrie:
+        aus.append("")
+        aus += [" %d %d %d" % t for t in symmetrie]
+        aus.append("")
     return "\n".join(aus) + "\n"
 
 
-def mopac_kopf(ladung, multiplizitaet, biradikal, zusatz=""):
+def mopac_kopf(ladung, multiplizitaet, zusatz="", eps=None, uhf_singulett=False):
     """Die Schluesselwortzeile.
 
     PRECISE, weil die Voreinstellung fuer einen Scan zu locker ist: benachbarte
@@ -597,22 +1153,30 @@ def mopac_kopf(ladung, multiplizitaet, biradikal, zusatz=""):
     teile = ["PM6", "PRECISE"]
     if ladung:
         teile.append("CHARGE=%d" % ladung)
-    if biradikal:
-        # OPEN(2,2) C.I.=2, Kurzform BIRADICAL: zwei Determinanten statt
-        # einer. Das ist der Grund, warum MOPAC ueberhaupt danebensteht -
-        # verdrilltes Ethen ist ein Diradikal, und dafuer reicht ein
-        # Determinant nicht.
-        teile.append("BIRADICAL")
-    elif multiplizitaet > 1:
+    if multiplizitaet > 1:
         teile.append("UHF")
         teile.append(MULTIPLIZITAET[multiplizitaet])
+    elif uhf_singulett:
+        # UHF ohne Multiplizitaet ist der UHF-Singulett. Ob die Symmetrie
+        # bricht, entscheidet MOPAC selbst - beim H2 tut es das ab etwa
+        # 1.2 A (nachgemessen: <S**2> 0 bei 0.74 A, 0.95 bei 2 A, 1.00 bei
+        # 5 A), und genau das ist die Dissoziationskurve, die RHF nicht kann.
+        teile.append("UHF")
+    if eps:
+        # COSMO. Nur die Dielektrizitaetskonstante, kein Loesungsmittelname -
+        # mehr kennt das Modell nicht.
+        teile.append("EPS=%.2f" % eps)
     if zusatz:
         teile.append(zusatz)
     return " ".join(teile)
 
 
-def mopac_kartesisch(kopf, titel, symbole, koord, beweglich):
-    aus = [kopf + (" XYZ" if beweglich else " XYZ 1SCF"), " " + titel, ""]
+def mopac_kartesisch(kopf, titel, symbole, koord, beweglich, einzelpunkt=None):
+    """Kartesische Eingabe. Ohne Bewegung ist es ein Einzelpunkt (1SCF) -
+    ausser fuer FORCE, das selbst entscheidet, wie oft es rechnet."""
+    if einzelpunkt is None:
+        einzelpunkt = not beweglich
+    aus = [kopf + (" XYZ 1SCF" if einzelpunkt else " XYZ"), " " + titel, ""]
     f = 1 if beweglich else 0
     for sym, k in zip(symbole, koord):
         aus.append(" %-3s %14.8f %d %14.8f %d %14.8f %d" % (sym, k[0], f, k[1], f, k[2], f))
@@ -671,12 +1235,15 @@ def rechnen(auftrag):
     gelten fuer den Dienst, nicht fuer ein Programm.
     """
     art = str(auftrag.get("auftrag", "sp"))
-    if art not in ("sp", "opt", "scan"):
+    if art not in ("sp", "opt", "scan", "freq"):
         raise Fehler("unbekannte Auftragsart")
 
     methode = str(auftrag.get("methode", "gfn2")).lower()
     if methode not in ("gfn2", "pm6"):
         raise Fehler("unbekannte Methode")
+    if methode not in METHODEN_AN:
+        raise Fehler("%s ist auf diesem Dienst abgeschaltet."
+                     % ("GFN2-xTB" if methode == "gfn2" else "PM6"))
     programm = XTB if methode == "gfn2" else MOPAC
     if not programm:
         # Die Suchpfade mitliefern: ohne sie ist "fehlt" nicht von "liegt
@@ -691,8 +1258,31 @@ def rechnen(auftrag):
     natome = int(xyz.split("\n", 1)[0])
     ladung = int(zahl(auftrag.get("ladung", 0), "Ladung", -10, 10))
     uhf = int(zahl(auftrag.get("uhf", 0), "ungepaarte Elektronen", 0, 8))
-    biradikal = bool(auftrag.get("biradikal"))
+    uhf_singulett = bool(auftrag.get("uhf_singulett"))
     zwaenge = zwaenge_pruefen(auftrag.get("zwaenge"), natome)
+
+    loesung = auftrag.get("loesungsmittel")
+    if loesung in (None, "", "gas"):
+        loesung = None
+    elif not isinstance(loesung, str) or loesung not in LOESUNGSMITTEL:
+        raise Fehler("unbekanntes Loesungsmittel")
+
+    if uhf_singulett and methode != "pm6":
+        # Nachgemessen statt angenommen: xtb --tblite --spinpol mit null
+        # ungepaarten Elektronen bleibt beim H2 auf der geschlossenschaligen
+        # Loesung (5 A: dieselbe Energie mit und ohne). Ein Schalter, der
+        # nichts aendert, waere schlimmer als keiner.
+        raise Fehler("Einen UHF-Singulett gibt es hier nur mit PM6 - xtb "
+                     "bricht die Spinsymmetrie nicht.")
+
+    if art == "freq":
+        if natome < 2:
+            raise Fehler("Ein einzelnes Atom hat keine Schwingungen.")
+        if natome > MAX_ATOME_FREQ:
+            raise Fehler("Frequenzen hoechstens fuer %d Atome: die Hesse-Matrix "
+                         "wird numerisch gebildet, aus 6N Gradienten - bei %d "
+                         "Atomen %d Rechnungen in einem Auftrag."
+                         % (MAX_ATOME_FREQ, natome, 6 * natome))
 
     scan = None
     if art == "scan":
@@ -703,10 +1293,13 @@ def rechnen(auftrag):
         punkte = int(zahl(s.get("punkte", 10), "Punktzahl", 2, MAX_PUNKTE))
         scan = {"nr": nr, "punkte": punkte,
                 "von": zahl(s.get("von"), "Scananfang", -1e3, 1e3),
-                "bis": zahl(s.get("bis"), "Scanende", -1e3, 1e3)}
+                "bis": zahl(s.get("bis"), "Scanende", -1e3, 1e3),
+                "mit": gleichschritt_pruefen(s.get("gleichschritt"), nr, zwaenge)}
 
     auf = {"art": art, "xyz": xyz, "natome": natome, "ladung": ladung,
-           "uhf": uhf, "biradikal": biradikal, "zwaenge": zwaenge, "scan": scan,
+           "uhf": uhf, "uhf_singulett": uhf_singulett,
+           "loesung": LOESUNGSMITTEL[loesung] if loesung else None,
+           "zwaenge": zwaenge, "scan": scan,
            "symbole": [z.split()[0] for z in xyz.split("\n")[2:2 + natome]],
            "koord": [[float(x) for x in z.split()[1:4]]
                      for z in xyz.split("\n")[2:2 + natome]]}
@@ -720,6 +1313,7 @@ def rechnen(auftrag):
         ergebnis = (xtb_rechnen(auf, d) if methode == "gfn2"
                     else mopac_rechnen(auf, d))
         ergebnis.update({"ok": True, "art": art, "methode": methode,
+                         "loesungsmittel": loesung,
                          "wartezeit": round(gewartet, 2),
                          "sekunden": round(time.time() - t0, 2)})
         return ergebnis
@@ -772,6 +1366,7 @@ def xtb_rechnen(auf, d):
                     # erst recht nicht beschreiben.
                     XDG_CONFIG_HOME=d, HOME=d)
     t0 = time.time()
+    letzter = {"text": ""}           # stdout des letzten Laufs, fuer die Eigenschaften
 
     def einmal(geometrie, eingabe, modus, frist):
         """Ein xtb-Aufruf. Liefert (energie, neue Geometrie oder None)."""
@@ -779,11 +1374,16 @@ def xtb_rechnen(auf, d):
         # Die Reihenfolge der Schalter ist xtb gleichgueltig; sie steht
         # so nur der Lesbarkeit halber.
         befehl = [XTB, "m.xyz", modus]
+        if modus == "--opt":
+            befehl.append(XTB_OPT_STUFE)       # siehe STATIONAER
         if eingabe:
             schreiben(os.path.join(d, "in.inp"), eingabe)
             befehl += ["--input", "in.inp"]
         befehl += ["--gfn", "2", "--chrg", str(auf["ladung"]), "--uhf", str(auf["uhf"])]
+        if auf["loesung"]:
+            befehl += ["--alpb", auf["loesung"][0]]
         lauf = programm_starten(befehl, d, umgebung, frist)
+        letzter["text"] = lauf.stdout
         energien = re.findall(r"TOTAL ENERGY\s+(-?\d+\.\d+)", lauf.stdout)
         if not energien:
             zeilen = [z for z in lauf.stdout.splitlines() if z.strip()][-8:]
@@ -804,26 +1404,60 @@ def xtb_rechnen(auf, d):
         # Systemen kann es wieder auftreten - und eine still falsche Kurve
         # ist das Schlimmste, was ein Lehrwerkzeug ausgeben kann.
         zname, zidx, _ = zwaenge[scan["nr"]]
-        eingabe = eingabe_bauen(zwaenge) + (
-            "$scan\n  %d: %.6f, %.6f, %d\n$end\n"
-            % (scan["nr"] + 1, scan["von"], scan["bis"], scan["punkte"]))
+        gefahren = [scan["nr"]] + scan["mit"]
+        # mode=concerted: alle Zeilen des $scan-Blocks ruecken gemeinsam vor,
+        # statt nacheinander (sequential, die Voreinstellung bei mehreren).
+        eingabe = eingabe_bauen(zwaenge, {k: scan["von"] for k in gefahren}) + (
+            "$scan\n" + ("  mode=concerted\n" if scan["mit"] else "") +
+            "".join("  %d: %.6f, %.6f, %d\n" % (k + 1, scan["von"], scan["bis"], scan["punkte"])
+                    for k in gefahren) + "$end\n")
         einmal(xyz, eingabe, "--opt", MAX_SEKUNDEN - (time.time() - t0))
 
         bilder = bilder_lesen(lesen(os.path.join(d, "xtbscan.log")) or "", natome)
         werte = [wert_messen(zname, zidx, k) for _e, k in bilder]
         scan_pruefen(werte, "Die Zwangsfeder (%.1f) ist zu schwach fuer die "
                             "Barriere, gegen die sie zieht" % FEDER)
+        gleichschritt_nachpruefen(zwaenge, scan["mit"], werte, bilder)
         ergebnis["trajektorie"] = trajektorie_bauen(auf["symbole"], bilder, werte)
         ergebnis["energie"] = bilder[-1][0]
         ergebnis["geometrie"] = lesen(os.path.join(d, "xtbopt.xyz"))
+    elif art == "freq":
+        # An der Geometrie, wie sie ist - nicht --ohess. Wer den Scheitel
+        # eines Scans hierher schickt, soll dessen imaginaere Schwingung
+        # sehen und nicht das Minimum, in das eine Optimierung ihn zoege.
+        # Ohne $constrain: die Zwangsfeder ginge sonst in die Hesse-Matrix ein.
+        e, _neu = einmal(xyz, None, "--hess", MAX_SEKUNDEN)
+        ergebnis["energie"] = e
+        schwingungen = g98_lesen(lesen(os.path.join(d, "g98.out")) or "", auf["symbole"])
+        if not schwingungen:
+            raise Fehler("xtb hat keine Schwingungen geliefert (g98.out fehlt "
+                         "oder ist unvollstaendig).")
+        ergebnis["schwingungen"] = schwingungen
+        ergebnis["ir_einheit"] = "km/mol"
+        ergebnis["thermo"] = xtb_thermo(letzter["text"])
+        norm = re.findall(r"GRADIENT NORM\s+(\d+\.\d+)", letzter["text"], re.I)
+        norm = float(norm[-1]) if norm else None
+        if norm is not None:
+            ergebnis["gradient"] = [norm, STATIONAER["Eh"]]
+        h = hinweis_gradient(norm, "Eh")
+        if h:
+            ergebnis["hinweise"] = [h]
     else:
         e, neu_geo = einmal(xyz, eingabe_bauen(zwaenge),
                             "--grad" if art == "sp" else "--opt", MAX_SEKUNDEN)
         ergebnis["energie"] = e
         if art == "opt":
             ergebnis["geometrie"] = neu_geo
+            ergebnis["verlauf"] = verlauf_packen(
+                xtb_verlauf(lesen(os.path.join(d, "xtbopt.log")) or "", natome))
 
     ergebnis["bindungsordnungen"] = wbo_lesen(os.path.join(d, "wbo"))
+    # Dipol und Ladungen gibt xtb bei jedem Lauf aus; sie gehoeren zur
+    # letzten Geometrie - beim Scan also zum Endpunkt. GFN2 rechnet seine
+    # Multipole aus Mulliken-Ladungen, also sind es solche.
+    ergebnis["dipol"] = xtb_dipol(letzter["text"])
+    ergebnis["ladungen"] = ladungen_lesen(os.path.join(d, "charges"), natome)
+    ergebnis["ladungsart"] = "Mulliken"
     return ergebnis
 
 
@@ -832,15 +1466,16 @@ def mopac_rechnen(auf, d):
     art, zwaenge, scan = auf["art"], auf["zwaenge"], auf["scan"]
     symbole, koord, natome = auf["symbole"], auf["koord"], auf["natome"]
 
-    if auf["biradikal"] and auf["uhf"]:
-        raise Fehler("BIRADICAL beschreibt einen offenschaligen Singulett. "
-                     "Mit einer Multiplizitaet groesser eins zusammen ergibt "
-                     "das keinen Sinn - eines von beidem.")
-    if art != "scan" and len(zwaenge) > 1:
+    if auf["uhf_singulett"] and auf["uhf"]:
+        raise Fehler("Ein UHF-Singulett ist ein Singulett: mit einer "
+                     "Multiplizitaet groesser eins zusammen ergibt das keinen "
+                     "Sinn - eines davon.")
+    if art != "scan" and art != "freq" and len(zwaenge) > 1:
         raise Fehler("PM6 haelt hoechstens eine Bedingung fest. MOPAC kennt "
                      "keine Zwangsfedern; festhalten laesst sich nur, was in "
                      "der Z-Matrix steht, und dafuer kann genau eine Groesse "
-                     "an deren Anfang stehen. Mit GFN2-xTB gehen mehrere.")
+                     "an deren Anfang stehen." + (" Mit GFN2-xTB gehen mehrere."
+                                                   if "gfn2" in METHODEN_AN else ""))
 
     def starten(eingabe, frist):
         """Ein MOPAC-Lauf. Liefert den Text der .out-Datei."""
@@ -857,27 +1492,40 @@ def mopac_rechnen(auf, d):
         # Scan steht stattdessen die Tabelle des Reaktionswegs, und *nur*
         # sie. Wer allein auf die Enthalpie prueft, haelt jeden gelungenen
         # Scan fuer gescheitert (nachgemessen).
-        if not mopac_waerme(text) and PFAD_TABELLE not in text:
+        # FORCE schreibt wieder anders: dort fehlt die FINAL HEAT OF
+        # FORMATION, und es steht nur die Schwingungstabelle da.
+        if (not mopac_waerme(text) and PFAD_TABELLE not in text
+                and "DESCRIPTION OF VIBRATIONS" not in text):
             raise Fehler("MOPAC ist gescheitert: "
                          + (mopac_fehler(text) or "kein Ergebnis in der Ausgabe"))
         return text
 
-    kopf = mopac_kopf(auf["ladung"], auf["uhf"] + 1, auf["biradikal"])
+    eps = auf["loesung"][1] if auf["loesung"] else None
+    kopf = mopac_kopf(auf["ladung"], auf["uhf"] + 1, eps=eps,
+                      uhf_singulett=auf["uhf_singulett"])
     # MOPAC gibt eine Bildungsenthalpie in kcal/mol, keine Gesamtenergie in
     # Hartree. Das ist kein Umrechnungsfehler, sondern eine andere Groesse -
     # halbempirische Verfahren sind auf Bildungsenthalpien angepasst.
     ergebnis = {"einheit": "kcal/mol"}
+    # Alles, was optimiert, mit dem Kriterium, das auch die Frequenzrechnung
+    # anlegt. Fuer einen 1SCF-Einzelpunkt ist GNORM wirkungslos.
+    kopf_opt = kopf + " GNORM=%.3f" % MOPAC_GNORM
 
     if art == "scan":
         nr = scan["nr"]
-        if len(zwaenge) > 1:
-            raise Fehler("PM6 scannt hoechstens eine Bedingung, und weitere "
-                         "festhalten kann es dabei nicht. Mit GFN2-xTB geht es.")
+        if len(scan["mit"]) > 1 or len(zwaenge) > 1 + len(scan["mit"]):
+            raise Fehler(mit_xtb("PM6 scannt eine Bedingung, hoechstens mit einem "
+                         "Diederwinkel im Gleichschritt, und weitere festhalten "
+                         "kann es dabei nicht."))
         zname, zidx, _ = zwaenge[nr]
         fest = [i - 1 for i in zidx]                  # 0-basiert
-        reihenfolge, zeilen = zmatrix_bauen(symbole, koord, fest)
+        partner = None
+        if scan["mit"]:
+            pidx = zwaenge[scan["mit"][0]][1]         # schon auf j-k ausgerichtet
+            partner = (pidx[0] - 1, pidx[3] - 1)
+        reihenfolge, zeilen = zmatrix_bauen(symbole, koord, fest, partner)
         m = len(fest)
-        zmatrix_pruefen(zeilen, m)
+        zmatrix_pruefen(zeilen, m + (2 if partner else 0))
 
         # Der Anfangswert wird in die Z-Matrix hineingeschrieben: sie legt die
         # Geometrie fest, also rueckt das Molekuel damit auf den Startpunkt.
@@ -888,6 +1536,8 @@ def mopac_rechnen(auf, d):
         def freigabe(p, f):
             if p == m - 1 and f == feld:
                 return -1        # das ist die gescannte Groesse
+            if partner and p == m + 1 and f == "d":
+                return 0         # haengt per SYMMETRY an der gescannten
             if p == 0:
                 return 0
             if p == 1 and f != "r":
@@ -896,9 +1546,15 @@ def mopac_rechnen(auf, d):
                 return 0
             return 1
 
-        kopf_scan = mopac_kopf(auf["ladung"], auf["uhf"] + 1, auf["biradikal"],
-                               "STEP=%.6f POINT=%d" % (weite, scan["punkte"]))
-        starten(mopac_eingabe(kopf_scan, "Scan", zeilen, freigabe),
+        kopf_scan = mopac_kopf(auf["ladung"], auf["uhf"] + 1,
+                               "STEP=%.6f POINT=%d GNORM=%.3f"
+                               % (weite, scan["punkte"], MOPAC_GNORM)
+                               + (" SYMMETRY" if partner else ""),
+                               eps=eps, uhf_singulett=auf["uhf_singulett"])
+        if partner:
+            zeilen[m + 1]["d"] = scan["von"]
+        text = starten(mopac_eingabe(kopf_scan, "Scan", zeilen, freigabe,
+                                     [(m, 3, m + 2)] if partner else ()),
                 MAX_SEKUNDEN)
 
         # MOPAC legt die Punkte als Mehrbild-XYZ neben die Ausgabe - in
@@ -911,9 +1567,50 @@ def mopac_rechnen(auf, d):
         werte = [wert_messen(zname, zidx, k) for _e, k in bilder]
         scan_pruefen(werte, "Die Bedingung steht in der Z-Matrix fest, hat "
                             "sich aber nicht bewegt")
+        gleichschritt_nachpruefen(zwaenge, scan["mit"], werte, bilder)
         ergebnis["trajektorie"] = trajektorie_bauen(symbole, bilder, werte)
         ergebnis["energie"] = bilder[-1][0]
         ergebnis["geometrie"] = xyz_schreiben(symbole, bilder[-1][1])
+        return mopac_eigenschaften(ergebnis, text, natome, reihenfolge)
+
+    if art == "freq":
+        # Kartesisch und ohne Bedingungen - die Hesse-Matrix gehoert zur
+        # Geometrie, wie sie ist. LET, weil MOPAC FORCE abseits eines
+        # stationaeren Punktes sonst verweigert; ein Hinweis kommt trotzdem
+        # mit (hinweis_gradient). AUX, weil die Schwingungen dort in einer
+        # Form stehen, die fuer Programme gemacht ist.
+        text = starten(mopac_kartesisch(kopf + " FORCE LET AUX", "Frequenzen",
+                                        symbole, koord, beweglich=False,
+                                        einzelpunkt=False), MAX_SEKUNDEN)
+        aux = aux_lesen(lesen(os.path.join(d, "j.aux")) or "")
+        gelesen = mopac_schwingungen(aux, koord)
+        if not gelesen:
+            raise Fehler("MOPAC hat keine Schwingungen geliefert (j.aux fehlt "
+                         "oder passt nicht zum Molekuel).")
+        ergebnis["schwingungen"], R = gelesen
+        ergebnis["ir_einheit"] = "relativ"
+        waerme = aux.get("HEAT_OF_FORMATION") or []
+        ergebnis["energie"] = waerme[0] if waerme else float("nan")
+        nullpunkt = aux.get("ZERO_POINT_ENERGY") or []
+        if nullpunkt:
+            ergebnis["thermo"] = {"nullpunkt": nullpunkt[0]}
+        norm = aux.get("GRADIENT_NORM") or []
+        if norm:
+            ergebnis["gradient"] = [norm[0], STATIONAER["kcal/mol"]]
+        h = hinweis_gradient(norm[0] if norm else None, "kcal/mol")
+        if h:
+            ergebnis["hinweise"] = [h]
+        # Auch der Dipol steht im gedrehten System.
+        dv = [x for x in aux.get("DIP_VEC", []) if isinstance(x, float)]
+        if len(dv) == 3:
+            dv = drehen(R, dv)
+            ergebnis["dipol"] = [round(x, 3) for x in dv] + [round(betrag(dv), 3)]
+        q = [x for x in aux.get("ATOM_CHARGES", []) if isinstance(x, float)]
+        if len(q) == natome:
+            ergebnis["ladungen"] = [round(x, 4) for x in q]
+            ergebnis["ladungsart"] = LADUNGSART_MOPAC
+        if mopac_s2(text) is not None:
+            ergebnis["s2"] = mopac_s2(text)
         return ergebnis
 
     if zwaenge and art == "opt":
@@ -936,24 +1633,55 @@ def mopac_rechnen(auf, d):
                 return 0
             return 1
 
-        text = starten(mopac_eingabe(kopf, "Optimierung mit Bedingung",
+        text = starten(mopac_eingabe(kopf_opt + " AUX", "Optimierung mit Bedingung",
                                      zeilen, freigabe), MAX_SEKUNDEN)
+        ergebnis["verlauf"] = verlauf_packen(
+            aux_verlauf(lesen(os.path.join(d, "j.aux")) or "", natome), reihenfolge)
         neu = mopac_kartesisch_lesen(text, natome)
         if neu is None:
             raise Fehler("MOPAC hat keine Geometrie zurueckgegeben.")
         ergebnis["energie"] = mopac_waerme(text)[-1]
         ergebnis["geometrie"] = xyz_schreiben(symbole, zurueck_ordnen(neu, reihenfolge))
-        return ergebnis
+        return mopac_eigenschaften(ergebnis, text, natome, reihenfolge)
 
     # Ohne Bedingung geht es kartesisch - keine Z-Matrix, keine Umsortiererei.
-    text = starten(mopac_kartesisch(kopf, "Molekuelbaukasten", symbole, koord,
+    text = starten(mopac_kartesisch(kopf_opt + (" AUX" if art == "opt" else ""),
+                                    "Molekuelbaukasten", symbole, koord,
                                     beweglich=(art == "opt")), MAX_SEKUNDEN)
+    if art == "opt":
+        ergebnis["verlauf"] = verlauf_packen(
+            aux_verlauf(lesen(os.path.join(d, "j.aux")) or "", natome))
     ergebnis["energie"] = mopac_waerme(text)[-1]
     if art == "opt":
         neu = mopac_kartesisch_lesen(text, natome)
         if neu is None:
             raise Fehler("MOPAC hat keine Geometrie zurueckgegeben.")
         ergebnis["geometrie"] = xyz_schreiben(symbole, neu)
+    return mopac_eigenschaften(ergebnis, text, natome)
+
+
+# In NDDO gibt es keine Ueberlappung zwischen den Basisfunktionen, und damit
+# fallen Mulliken- und Coulson-Ladungen zusammen: die Ladung ist einfach die
+# Diagonale der Dichtematrix. MOPAC nennt sie "net atomic charges". MULLIK
+# rechnete sie in einer nachtraeglich entorthogonalisierten Basis - das sind
+# dann andere Zahlen, aber keine besseren.
+LADUNGSART_MOPAC = "Mulliken (NDDO)"
+
+
+def mopac_eigenschaften(ergebnis, text, natome, reihenfolge=None):
+    """Dipol, Ladungen und <S**2> aus der .out-Datei anhaengen.
+
+    Bei einer Z-Matrix-Eingabe stehen die Ladungen in deren Reihenfolge und
+    werden zurueckgeordnet. Der Dipol steht im Koordinatensystem der
+    Z-Matrix - und genau in dem kommt auch die Geometrie zurueck.
+    """
+    ergebnis["dipol"] = mopac_dipol(text)
+    q = mopac_ladungen(text, natome)
+    if q:
+        ergebnis["ladungen"] = zurueck_ordnen(q, reihenfolge) if reihenfolge else q
+        ergebnis["ladungsart"] = LADUNGSART_MOPAC
+    if mopac_s2(text) is not None:
+        ergebnis["s2"] = mopac_s2(text)
     return ergebnis
 
 
@@ -1010,6 +1738,23 @@ def xyz_schreiben(symbole, koord):
         for s, k in zip(symbole, koord)))
 
 
+def winkelabstand(a, b):
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def gleichschritt_nachpruefen(zwaenge, mit, werte, bilder):
+    """Sind die mitlaufenden Dieder wirklich mitgelaufen? xtb haelt sie nur
+    federnd - eine Feder, die nachgibt, gaebe wieder den Weg, um den es hier
+    gerade nicht gehen soll, und die Kurve saehe trotzdem glatt aus."""
+    for k in mit:
+        name, idx, _w = zwaenge[k]
+        weg = max(winkelabstand(wert_messen(name, idx, b[1]), w)
+                  for b, w in zip(bilder, werte))
+        if weg > 5.0:
+            raise Fehler("Der mitlaufende Diederwinkel %s ist um %.0f Grad "
+                         "zurueckgeblieben." % ("-".join(map(str, idx)), weg))
+
+
 def scan_pruefen(werte, ursache):
     """Hat sich die gescannte Groesse ueberhaupt bewegt?
 
@@ -1020,6 +1765,27 @@ def scan_pruefen(werte, ursache):
         raise Fehler("Der Scan ist nicht von der Stelle gekommen: alle %d Punkte "
                      "liegen beim selben Wert. %s - ein kleinerer Scanbereich "
                      "hilft." % (len(werte), ursache))
+
+
+def dienst_auskunft():
+    """Die Antwort auf GET: was dieser Rechner kann und wo die Grenzen liegen.
+
+    Hier und nicht in den beiden Diensten, die sie ausliefern (xtb.cgi auf
+    www2, xtb-server.py auf bra08) - sonst kennt der eine die
+    Frequenzgrenze und der andere nicht.
+    """
+    zustand = methoden_geprueft()
+    fassungen = {m: z[1] for m, z in zustand.items() if z[0] and z[1]}
+    return {"ok": True, "dienst": "bereit",
+            "ziel": fassungen.get("gfn2") or fassungen.get("pm6") or "Rechendienst",
+            # Nachgesehen statt nachgeschlagen: ein Programm kann daliegen,
+            # ausfuehrbar sein und sich trotzdem nicht starten lassen.
+            "methoden": {m: z[0] for m, z in zustand.items()},
+            "fassungen": fassungen,
+            "gruende": {m: z[1] for m, z in zustand.items() if not z[0] and z[1]},
+            "loesungsmittel": sorted(LOESUNGSMITTEL),
+            "grenzen": {"atome": MAX_ATOME, "atome_freq": MAX_ATOME_FREQ,
+                        "sekunden": MAX_SEKUNDEN, "punkte": MAX_PUNKTE}}
 
 
 def auskunft():
@@ -1048,8 +1814,9 @@ def auskunft():
     print("  Diese Datei:       %s" % os.path.abspath(__file__))
     print("  Heimatverzeichnis: %s" % os.path.expanduser("~"))
     print("  Schleuse:          %s" % SCHLEUSE)
-    print("  Grenzen:           %d Atome, %d s, %d Scanpunkte, %d Plaetze x %d Kerne"
-          % (MAX_ATOME, MAX_SEKUNDEN, MAX_PUNKTE, PLAETZE, KERNE))
+    print("  Grenzen:           %d Atome (Frequenzen %d), %d s, %d Scanpunkte, "
+          "%d Plaetze x %d Kerne"
+          % (MAX_ATOME, MAX_ATOME_FREQ, MAX_SEKUNDEN, MAX_PUNKTE, PLAETZE, KERNE))
     for schluessel, name, pfad, versucht in (
             ("gfn2", "GFN2-xTB (xtb)", XTB, XTB_VERSUCHT),
             ("pm6", "PM6 (MOPAC)", MOPAC, MOPAC_VERSUCHT)):

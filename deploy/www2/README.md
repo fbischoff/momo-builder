@@ -176,14 +176,14 @@ deploy/www2/mopac-installieren.sh --nur-test  # nur den Testlauf drueben
 
 MOPAC 23.2.5, Apache-2.0, landet in `~/mopac/` und belegt 26 MB. Es ist
 **nicht** noetig - ohne MOPAC bleibt PM6 in der Methodenliste als "nicht
-eingerichtet" stehen, und GFN2-xTB rechnet weiter. Der Dienst startet jedes
+eingerichtet" stehen. (GFN2-xTB ist abgeschaltet, siehe STATUS.md; ohne
+MOPAC rechnet der Dienst also nichts.) Der Dienst startet jedes
 Programm einmal, bevor er es anbietet: ein Binaerprogramm fuer die falsche
 Architektur ist vorhanden und ausfuehrbar und laeuft trotzdem nicht, und der
 Grund steht dann in der Meldung der Seite. Es liegt dort
-fuer den einen Fall, den xtb nicht kann: eine kleine CI (`OPEN(2,2) C.I.=2`,
-Kurzform `BIRADICAL`) und ein echtes UHF mit getrennten Alpha- und
-Beta-Orbitalen samt `<S**2>`. Alles, was unterwegs ein Diradikal wird, braucht
-die zweite Determinante; xtbs `--uhf` setzt nur die Zahl ungepaarter
+fuer den einen Fall, den xtb nicht kann: ein echtes UHF mit getrennten Alpha-
+und Beta-Orbitalen samt `<S**2>`, auch als Singulett. Alles, was unterwegs ein
+Diradikal wird, braucht die gebrochene Symmetrie; xtbs `--uhf` setzt nur die Zahl ungepaarter
 Elektronen, und `--tblite --spinpol` aendert am geschlossenschaligen Singulett
 2.5e-09 Hartree - also nichts (nachgemessen).
 
@@ -204,7 +204,7 @@ xtb ist die Lage besser, dort kommt die Summe aus der Veroeffentlichung.
 |---|---|---|
 | Energie | Gesamtenergie in Hartree | Bildungsenthalpie in kcal/mol |
 | Zwangsbedingungen | bis zu 10, federnd | genau eine, hart |
-| offenschaliger Singulett | nein | `BIRADICAL`, als Haken in der Oberflaeche |
+| offenschaliger Singulett | nein | UHF-Singulett, als Haken in der Oberflaeche |
 | Bindungsordnungen | Wiberg, kommen mit | keine |
 
 Die Energien der beiden sind **nicht** vergleichbar: eine Gesamtenergie und

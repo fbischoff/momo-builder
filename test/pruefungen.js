@@ -142,7 +142,7 @@ if (A.length === 8) {
     pruef(fall[0] + ": C-C Abstand", d > fall[3] && d < fall[4], d.toFixed(3) + " A");
 });
 
-// ---- Export: TURBOMOLE in Bohr ----
+// ---- Export: XYZ ----
 M.beispiel("wasser");
 
 var xyz = M.xyz();
@@ -671,6 +671,111 @@ pruef("XYZ-Export Kopfzeile", xyz.split("\n")[0].trim() === "3", "'" + xyz.split
           (csv.length - 3) + " Datenzeilen");
 })();
 
+// ---- Scan: Ethen verdrillen ----
+// Ein einzelner Dieder H-C-C-H dreht ein Ethen nicht: jede Methode biegt dann
+// das eine H aus der Ebene, der zweite Dieder bleibt stehen, und um 140 Grad
+// springt der Weg auf den anderen Ast. Mit dem Partnerdieder im Gleichschritt
+// dreht sich die ganze CH2-Gruppe, und die Kurve ist symmetrisch um 90 Grad.
+block("Ethen verdrillen", function () {
+    M.laden("2\n\nC 0 0 0\nC 1.34 0 0\n");
+    M.molekuel().bindungen[0].ordnung = 2;
+    M.absaettigen(); M.optimiere();
+    var A = M.molekuel().atome, id = A.map(function (a) { return a.id; });
+    // H an C1 sind 2, 3; an C2 4, 5. Gescannt wird ein cis-Paar.
+    var cis = Math.abs(M.messen(2, 0, 1, 4)) < 90 ? 4 : 5;
+    var d = [id[2], id[0], id[1], id[cis]];
+    var p = M._partnerDieder(d);
+    var erwartet = [id[3], id[0], id[1], id[cis === 4 ? 5 : 4]];
+    pruef("Partnerdieder wird gefunden", p && p.join() === erwartet.join(),
+          p ? p.join("-") : "keiner");
+
+    var N = 19;
+    var sc = M.scan([{ typ: "dieder", ids: d, wert: 0 }], 0, 0, 180, N, 1e-3, p);
+    var E = sc.punkte.map(function (q) { return q.E; });
+    var asym = 0, monoton = true;
+    for (var i = 0; i < 9; i++) {
+        asym = Math.max(asym, Math.abs(E[i] - E[N - 1 - i]));
+        if (E[i + 1] < E[i] - 1e-6) monoton = false;
+    }
+    // Das Kraftfeld hat keinen Inversionsterm: die CH2-Gruppen duerfen auch
+    // mit beiden Diedern fest pyramidal werden, und die Kurve wird dort nicht
+    // ganz symmetrisch. Geprueft wird deshalb, was der Partner leistet: kein
+    // Sprung mehr, und am Ende wieder das planare Ethen.
+    var schritt = 0;
+    for (var i = 0; i + 1 < N; i++) schritt = Math.max(schritt, Math.abs(E[i + 1] - E[i]));
+    pruef("mit Partner: kein Sprung in der Kurve", schritt < 2.5,
+          "groesster Schritt " + schritt.toFixed(2) + " kcal/mol, Barriere " +
+          (Math.max.apply(null, E) - E[0]).toFixed(1));
+    pruef("mit Partner: bei 180 Grad wieder das Ausgangsethen",
+          Math.abs(E[N - 1] - E[0]) < 0.01, (E[N - 1] - E[0]).toExponential(1));
+    var pm = M.koord(p);
+    pruef("mit Partner: der zweite Dieder ist mitgelaufen",
+          pm && Math.abs(Math.abs(pm.anzeige) - 180) < 0.5, pm ? pm.anzeige.toFixed(2) + " Grad" : "-");
+
+    // Ohne Partner sieht man den Fehler, um den es geht - ein Sprung.
+    M.laden("2\n\nC 0 0 0\nC 1.34 0 0\n");
+    M.molekuel().bindungen[0].ordnung = 2;
+    M.absaettigen(); M.optimiere();
+    id = M.molekuel().atome.map(function (a) { return a.id; });
+    cis = Math.abs(M.messen(2, 0, 1, 4)) < 90 ? 4 : 5;
+    var allein = M.scan([{ typ: "dieder", ids: [id[2], id[0], id[1], id[cis]], wert: 0 }],
+                        0, 0, 180, N, 1e-3);
+    var E2 = allein.punkte.map(function (q) { return q.E; }), sprung = 0;
+    for (i = 0; i + 1 < N; i++) sprung = Math.max(sprung, Math.abs(E2[i + 1] - E2[i]));
+    pruef("ohne Partner springt die Kurve (der Fehler, um den es geht)", sprung > 2 * schritt,
+          "groesster Schritt " + sprung.toFixed(1) + " gegen " + schritt.toFixed(1) + " kcal/mol");
+
+    // Methanol: das O hat keinen weiteren Nachbarn - kein Partner.
+    M.laden("6\n\nC 0 0 0\nO 1.43 0 0\nH 1.75 0.9 0\nH -0.36 -1.03 0\nH -0.36 0.51 0.89\nH -0.36 0.51 -0.89\n");
+    id = M.molekuel().atome.map(function (a) { return a.id; });
+    pruef("Methanol H-O-C-H: kein Partner", M._partnerDieder([id[2], id[1], id[0], id[3]]) === null);
+});
+
+// ---- Scan im Gleichschritt: der Auftrag an den Server ----
+block("Gleichschritt im Auftrag", function () {
+    M.laden("2\n\nC 0 0 0\nC 1.34 0 0\n");
+    M.molekuel().bindungen[0].ordnung = 2;
+    M.absaettigen(); M.optimiere();
+    var id = M.molekuel().atome.map(function (a) { return a.id; });
+    var cis = Math.abs(M.messen(2, 0, 1, 4)) < 90 ? 4 : 5;
+    M._zwaenge().length = 0;
+    M._zwaenge().push({ typ: "dieder", ids: [id[2], id[0], id[1], id[cis]], wert: 0 });
+    document.getElementById("scanWelche").innerHTML = '<option value="0">x</option>';
+    document.getElementById("scanGruppe").checked = true;
+    var gesendet = null, fetchAlt = window.fetch;
+    window.fetch = function (url, opt) {
+        gesendet = JSON.parse(opt.body);
+        return new Promise(function () {});        // nie fertig - es geht nur ums Senden
+    };
+    var aus = document.getElementById("rechnerArt");
+    aus.value = "pm6"; aus.dispatchEvent(new Event("change"));
+    var r = M._rechner(); r.url = "x"; r.laeuft = false;
+    document.getElementById("scanVon").value = "0";
+    document.getElementById("scanBis").value = "180";
+    document.getElementById("btnScan").click();
+    window.fetch = fetchAlt;
+    pruef("Scan schickt den Partner im Gleichschritt",
+          gesendet && gesendet.zwaenge.length === 2 &&
+          JSON.stringify(gesendet.scan.gleichschritt) === "[1]" &&
+          gesendet.zwaenge[1].atome[0] === 4 && gesendet.zwaenge[1].wert === 0,
+          gesendet ? JSON.stringify({ z: gesendet.zwaenge, s: gesendet.scan }) : "nichts gesendet");
+    document.getElementById("scanGruppe").checked = false;
+    gesendet = null;
+    window.fetch = function (url, opt) { gesendet = JSON.parse(opt.body); return new Promise(function () {}); };
+    M._rechner().laeuft = false;
+    document.getElementById("btnScan").disabled = false;
+    document.getElementById("btnScan").click();
+    window.fetch = fetchAlt;
+    pruef("ohne Haken: nur die eine Bedingung",
+          gesendet && gesendet.zwaenge.length === 1 && !gesendet.scan.gleichschritt);
+    document.getElementById("scanGruppe").checked = true;
+    M._rechner().laeuft = false;
+    ["btnOpt", "btnScan", "btnFreq", "btnEinzelpunkt"].forEach(function (b) {
+        document.getElementById(b).disabled = false; });
+    M._zwaenge().length = 0;
+    aus.value = "kraftfeld"; aus.dispatchEvent(new Event("change"));
+});
+
 // ---- Oberflaeche: Messen, Zwang, Schieben ----
 block("Oberflaeche", function () {
     var leinwand = M._leinwand();
@@ -1018,10 +1123,11 @@ block("Kurvenpunkte", function () {
 });
 
 // ---- Methodenwahl ----
-// Kraftfeld, GFN2-xTB und PM6 teilen sich dieselben Knoepfe. Was der Dienst
-// bekommt, entscheidet allein die Auswahl - und genau das wird hier geprueft,
-// weil ein Auftrag mit der falschen Methode nicht scheitert, sondern eine
-// andere richtige Antwort liefert.
+// Kraftfeld und PM6 teilen sich dieselben Knoepfe. Was der Dienst bekommt,
+// entscheidet allein die Auswahl - und genau das wird hier geprueft, weil ein
+// Auftrag mit der falschen Methode nicht scheitert, sondern eine andere
+// richtige Antwort liefert. GFN2-xTB ist abgeschaltet und darf nicht mehr
+// zur Wahl stehen.
 block("Methodenwahl", function () {
     var aus = document.getElementById("rechnerArt");
     function waehle(wert) {
@@ -1030,58 +1136,63 @@ block("Methodenwahl", function () {
     }
     M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
 
+    var werte = Array.prototype.map.call(aus.options, function (o) { return o.value; });
+    pruef("zur Wahl stehen Kraftfeld und PM6, kein xTB",
+          werte.join() === "kraftfeld,pm6", werte.join(", "));
+    pruef("kein Diradikal-Schalter mehr", !document.getElementById("pm6Biradikal"));
+
+    // Neuladen: der Browser stellt die Auswahl auf PM6 zurueck, ohne change.
+    // Danach zeigte die Auswahl PM6, und gerechnet wurde mit dem Kraftfeld.
+    pruef("beim Start steht das Kraftfeld in Auswahl und Zustand",
+          aus.value === "kraftfeld" && M._rechner().art === "kraftfeld");
+    pruef("der Browser soll die Rechnerwahl nicht wiederherstellen",
+          aus.getAttribute("autocomplete") === "off" &&
+          document.getElementById("pm6Uhf").getAttribute("autocomplete") === "off");
+    aus.value = "pm6";                                  // wie wiederhergestellt
+    document.getElementById("rechnerLoesung").value = "wasser";
+    document.getElementById("pm6Uhf").checked = true;
+    M._rechnerZuruecksetzen();
+    pruef("Zuruecksetzen bringt Auswahl und Zustand zusammen auf das Kraftfeld",
+          aus.value === "kraftfeld" && M._rechner().art === "kraftfeld" &&
+          document.getElementById("dienstFelder").style.display === "none" &&
+          document.getElementById("rechnerLoesung").value === "" &&
+          !document.getElementById("pm6Uhf").checked &&
+          document.getElementById("btnOpt").textContent === "Optimieren",
+          aus.value + " / " + M._rechner().art);
+
     waehle("kraftfeld");
     pruef("Kraftfeld blendet die Dienstfelder aus",
           document.getElementById("dienstFelder").style.display === "none" &&
           document.getElementById("btnOpt").textContent === "Optimieren",
           "Knopf: " + document.getElementById("btnOpt").textContent);
 
-    waehle("gfn2");
-    var a = M._auftragKopf("opt");
-    pruef("GFN2 schickt methode=gfn2", a.methode === "gfn2" && !a.biradikal,
-          JSON.stringify({ methode: a.methode, biradikal: !!a.biradikal }));
-    pruef("die Dienstfelder erscheinen, das Diradikal nicht",
-          document.getElementById("dienstFelder").style.display === "block" &&
-          document.getElementById("pm6Felder").style.display === "none",
-          "Knopf: " + document.getElementById("btnOpt").textContent);
-
     waehle("pm6");
-    pruef("PM6 blendet das Diradikalfeld ein",
-          document.getElementById("pm6Felder").style.display === "flex" &&
+    pruef("PM6 blendet Dienstfelder und UHF-Singulett ein",
+          document.getElementById("dienstFelder").style.display === "block" &&
+          document.getElementById("pm6Felder").style.display === "block" &&
           /PM6/.test(document.getElementById("btnOpt").textContent),
           "Knopf: " + document.getElementById("btnOpt").textContent);
-    a = M._auftragKopf("opt");
-    pruef("PM6 schickt methode=pm6", a.methode === "pm6" && !a.biradikal,
+    var a = M._auftragKopf("opt");
+    pruef("PM6 schickt methode=pm6", a.methode === "pm6" && !("biradikal" in a),
           JSON.stringify({ methode: a.methode }));
 
-    // BIRADICAL ist der offenschalige Singulett - eine Multiplizitaet
-    // daneben waere ein Widerspruch, und der Dienst weist ihn ab. Die Seite
-    // schickt ihn deshalb gar nicht erst.
+    // UHF-Singulett ist ein Singulett: die Multiplizitaet zaehlt nur ohne ihn.
     document.getElementById("multiplizitaet").value = "3";
-    document.getElementById("pm6Biradikal").checked = true;
     a = M._auftragKopf("sp");
-    pruef("Diradikal setzt die ungepaarten Elektronen zurueck",
-          a.biradikal === true && a.uhf === 0,
-          "biradikal=" + a.biradikal + ", uhf=" + a.uhf);
-    document.getElementById("pm6Biradikal").checked = false;
-    a = M._auftragKopf("sp");
-    pruef("ohne Diradikal zaehlt die Multiplizitaet wieder",
-          !a.biradikal && a.uhf === 2, "uhf=" + a.uhf);
+    pruef("Multiplizitaet 3 gibt zwei ungepaarte Elektronen", a.uhf === 2 && !a.uhf_singulett,
+          "uhf=" + a.uhf);
     document.getElementById("multiplizitaet").value = "1";
 
     // Was der Dienst nicht hat, soll in der Liste stehen - nicht erst beim
     // Druecken herauskommen.
-    M._rechner().koennen = { gfn2: true, pm6: false };
+    M._rechner().koennen = { gfn2: false, pm6: false };
     M._methodenListeAuffrischen();
     pruef("fehlende Methode wird in der Liste benannt",
-          /nicht eingerichtet/.test(aus.options[2].textContent) &&
-          !/nicht eingerichtet/.test(aus.options[1].textContent),
-          aus.options[2].textContent);
+          /nicht eingerichtet/.test(aus.options[1].textContent), aus.options[1].textContent);
     M._rechner().koennen = null;
     M._methodenListeAuffrischen();
     pruef("ohne Auskunft wird nichts behauptet",
-          !/nicht eingerichtet/.test(aus.options[2].textContent),
-          aus.options[2].textContent);
+          !/nicht eingerichtet/.test(aus.options[1].textContent), aus.options[1].textContent);
 
     waehle("kraftfeld");
 });
@@ -1202,6 +1313,244 @@ block("Rechendienst-Anbindung", function () {
           geworfen ? "mit klarer Meldung" : "still durchgelassen");
 });
 
+// ---- Schwingungen ----
+// Die Frequenzen des Kraftfelds sind keine genauen Zahlen, aber an ihnen
+// haengt alles, was auch fuer xtb und PM6 gilt: die Zahl der Moden, die
+// Trennung von Translation und Rotation, das Vorzeichen am Sattelpunkt, und
+// dass eine abgespielte Schwingung das Molekuel nicht veraendert.
+block("Schwingungen", function () {
+    pruef("Atommassen fuer alle 118 Elemente",
+          Math.abs(M._masse(1) - 1.008) < 1e-9 && M._masse(118) === 294 &&
+          Math.abs(M._masse(6) - 12.011) < 1e-9, "H, C, Og");
+
+    function impuls(s) {
+        // Summe m_i d_i - muss fuer jede Schwingung verschwinden, sonst
+        // steckt Translation darin.
+        var A = M.molekuel().atome, p = [0, 0, 0];
+        A.forEach(function (a, i) {
+            for (var k = 0; k < 3; k++) p[k] += M._masse(a.el) * s.mode[3*i + k];
+        });
+        return Math.hypot(p[0], p[1], p[2]);
+    }
+
+    M.laden("1\n\nO 0 0 0\n");
+    M.absaettigen();
+    M.optimiere();
+    var S = M.frequenzen();
+    var f = S.liste.map(function (x) { return x.freq; });
+    pruef("Wasser: 3N-6 = 3 Schwingungen, alle reell",
+          f.length === 3 && f[0] > 0, f.map(function (x) { return x.toFixed(0); }).join(", ") + " cm-1");
+    pruef("Wasser: Biegung unter den Streckschwingungen",
+          f[0] > 900 && f[0] < 2500 && f[1] > 2500, f[0].toFixed(0) + " < " + f[1].toFixed(0));
+    var schlimm = Math.max.apply(null, S.liste.map(impuls));
+    pruef("Wasser: keine Translation in den Moden", schlimm < 1e-6, "Impuls " + schlimm.toExponential(1));
+    pruef("Wasser: keine Hinweise am Minimum", !S.hinweise.length, S.hinweise.join(" "));
+    pruef("Wasser: Gradient unter der Schwelle des Optimierers",
+          S.gradient[0] < S.gradient[1] && S.gradient[1] === 0.05,
+          S.gradient[0].toExponential(1) + " < " + S.gradient[1]);
+    pruef("Wasser: Nullpunktsenergie = 1/2 Summe h nu",
+          Math.abs(S.thermo.nullpunkt - 0.5 * 2.859144e-3 * (f[0] + f[1] + f[2])) < 1e-9,
+          S.thermo.nullpunkt.toFixed(2) + " kcal/mol");
+    pruef("Schublade zeigt das Spektrum",
+          document.getElementById("schwingFelder").style.display === "flex" &&
+          document.querySelectorAll("#tabelle tr[data-nr]").length === 3 &&
+          /Schwingungen/.test(document.getElementById("schubladeTitel").textContent),
+          document.getElementById("schubladeTitel").textContent);
+
+    // Abspielen bewegt die Netze, nie die Atome.
+    var vorher = M.xyz();
+    var A0 = M.molekuel().atome.map(function (a) { return [a.x, a.y, a.z]; });
+    pruef("Schwingung waehlen", M._modeWaehlen(0) === true);
+    M._schwingTakt(performance.now() + 1100 / 4 - 0.001);   // Viertelperiode: volle Auslenkung
+    var netz = M._netzLage(1), a1 = M.molekuel().atome[1];
+    var ausl = Math.hypot(netz.x - a1.x, netz.y - a1.y, netz.z - a1.z);
+    pruef("beim Abspielen sind die Netze ausgelenkt", ausl > 0.05, ausl.toFixed(3) + " A");
+    pruef("... das Molekuel selbst nicht", M.xyz() === vorher);
+    M._schwingAnhalten();
+    netz = M._netzLage(1);
+    pruef("Anhalten setzt die Netze zurueck",
+          netz.x === a1.x && netz.y === a1.y && netz.z === a1.z);
+    var traj = M._schwingungAlsXyz(0).split("\n").filter(function (z) { return z === "3"; }).length;
+    pruef("Schwingung als Mehrbild-XYZ", traj === 20, traj + " Bilder");
+    pruef("Export veraendert nichts",
+          M.molekuel().atome.every(function (a, i) {
+              return a.x === A0[i][0] && a.y === A0[i][1] && a.z === A0[i][2]; }));
+
+    // Mit offener Schublade und allen Abschnitten der Seitenleiste darf sich
+    // nichts ueberdecken. Frueher hielt die Leinwand die Ansicht auf ihrer
+    // alten Hoehe, und #mitte schob sich unter die Schublade.
+    var offen = Array.prototype.map.call(document.querySelectorAll("#seitenleiste details"),
+                                         function (d) { var o = d.open; d.open = true; return o; });
+    var bereiche = ["werkzeugleiste", "ansicht", "seitenleiste", "schublade", "statuszeile"];
+    var ueber = [];
+    bereiche.forEach(function (x, i) { bereiche.slice(i + 1).forEach(function (y) {
+        var A = document.getElementById(x).getBoundingClientRect();
+        var B = document.getElementById(y).getBoundingClientRect();
+        var h = Math.min(A.bottom, B.bottom) - Math.max(A.top, B.top);
+        var w = Math.min(A.right, B.right) - Math.max(A.left, B.left);
+        if (h > 0.5 && w > 0.5) ueber.push(x + "/" + y + " " + h.toFixed(0) + " px");
+    }); });
+    pruef("nichts ueberdeckt sich (Fenster " + innerWidth + "x" + innerHeight + ")",
+          !ueber.length, ueber.join(", "));
+    Array.prototype.forEach.call(document.querySelectorAll("#seitenleiste details"),
+                                 function (d, i) { d.open = offen[i]; });
+
+    M._merken();
+    pruef("jede Bearbeitung verwirft die Schwingungen", M._schwingungen() === null &&
+          document.getElementById("schwingFelder").style.display === "none");
+
+    // Ein einziger Optimierungsschritt weniger als bis zur Konvergenz: das
+    // muss den Hinweis ausloesen - sonst stimmte die Schwelle nur zufaellig.
+    M.laden("1\n\nO 0 0 0\n");
+    M.absaettigen();
+    var r = M.optimiere(5);
+    S = M.frequenzen();
+    pruef("nicht konvergiert: Hinweis kommt", !r.konvergiert && S.hinweise.length === 1,
+          "nach 5 Schritten maxKraft " + r.maxKraft.toFixed(2));
+
+    // Gestreckt: 3N-5. Nicht optimiert - das Kraftfeld biegt CO2 sonst
+    // womoeglich, und dann sind 3 Schwingungen richtig.
+    M.laden("3\n\nO 0 0 -1.20\nC 0 0 0\nO 0 0 1.20\n");
+    S = M.frequenzen();
+    pruef("CO2 (gestreckt): 3N-5 = 4 Schwingungen", S.liste.length === 4,
+          S.liste.map(function (x) { return x.freq.toFixed(0); }).join(", ") +
+          ", Winkel " + M.messen(0, 1, 2).toFixed(1));
+    M.optimiere();
+    sag("     (CO2 nach Kraftfeldoptimierung: Winkel " + M.messen(0, 1, 2).toFixed(1) +
+        " Grad, " + M.frequenzen().liste.length + " Schwingungen)");
+
+    // Ethan: am Minimum keine imaginaere Frequenz, ekliptisch genau eine.
+    M.laden("2\n\nC 0 0 0\nC 1.6 0 0\n");
+    M.absaettigen();
+    M.optimiere();
+    S = M.frequenzen();
+    f = S.liste.map(function (x) { return x.freq; });
+    pruef("Ethan gestaffelt: 18 Schwingungen, keine imaginaer",
+          f.length === 18 && f[0] > 0, "weichste " + f[0].toFixed(0) + " cm-1");
+    var A = M.molekuel().atome;
+    var ids = [A[2].id, A[0].id, A[1].id, A[5].id];
+    M.zwangOptimiere([{ typ: "dieder", ids: ids, wert: 0 }], 20000);
+    S = M.frequenzen();
+    f = S.liste.map(function (x) { return x.freq; });
+    var imag = f.filter(function (x) { return x < 0; }).length;
+    pruef("Ethan ekliptisch: genau eine imaginaere Frequenz", imag === 1,
+          "weichste " + f[0].toFixed(0) + " cm-1");
+    pruef("... und die Info nennt den Sattelpunkt",
+          /Sattelpunkt erster Ordnung/.test(document.getElementById("schwingInfo").textContent));
+    pruef("... imaginaer in der Tabelle markiert",
+          document.querySelectorAll("#tabelle td.imag").length === 1);
+    // Torsion: die imaginaere Mode bewegt nur Wasserstoffe nennenswert.
+    var m0 = S.liste[0].mode, cBew = Math.max(Math.hypot(m0[0], m0[1], m0[2]), Math.hypot(m0[3], m0[4], m0[5]));
+    pruef("... und ist die Torsion (Kohlenstoffe bleiben fast stehen)", cBew < 0.2,
+          "C-Auslenkung " + cBew.toFixed(3));
+
+    M._modeWaehlen(0);
+    pruef("Auslenken-Knopf nur bei imaginaerer Frequenz",
+          document.getElementById("btnAuslenken").style.display === "");
+    M._entlangAuslenken();
+    pruef("Auslenken verwirft die Schwingungen", M._schwingungen() === null);
+    M.optimiere();
+    var t = Math.abs(M.messen(2, 0, 1, 5));
+    pruef("ausgelenkt und optimiert: Ethan rollt ins gestaffelte Minimum",
+          Math.abs(t - 60) < 10 || Math.abs(t - 180) < 10, "Diederwinkel " + t.toFixed(1) + " Grad");
+});
+
+// ---- Schwingungen und Eigenschaften vom Server (ohne Netz) ----
+block("Schwingungen vom Server", function () {
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    // Gestalt wie aus dem Rechenkern (PM6, gekuerzt)
+    var J = { ok: true, methode: "pm6", einheit: "kcal/mol", energie: -61.1,
+              loesungsmittel: "wasser", ir_einheit: "relativ",
+              thermo: { nullpunkt: 9.26 }, gradient: [0.005, 0.05],
+              schwingungen: [
+                  { freq: 1334.6, ir: 17.2, mode: [[0, 0, 0.13], [0, 0.6, -0.8], [0, -0.6, -0.8]] },
+                  { freq: 2526.4, ir: 100, mode: [[0, 0, -0.07], [0, 0.6, 0.5], [0, -0.6, 0.5]] },
+                  { freq: 2613.3, ir: 9.9, mode: [[0, -0.07, 0], [0, 0.6, -0.5], [0, 0.6, 0.5]] }],
+              dipol: [0.0, 0.0, 2.215, 2.215], ladungen: [-0.565, 0.2825, 0.2825],
+              ladungsart: "Mulliken (NDDO)" };
+    var S = M._dienstSchwingungen(J);
+    pruef("Serverschwingungen werden uebernommen",
+          S.liste.length === 3 && S.irEinheit === "relativ" && S.liste[0].mode.length === 9,
+          S.quelle);
+    pruef("... mit Loesungsmittel in der Quelle", /Wasser \(COSMO\)/.test(S.quelle), S.quelle);
+    var info = document.getElementById("schwingInfo").textContent;
+    pruef("... Nullpunktsenergie, Gradient gegen GNORM, relative Intensitaeten",
+          /Nullpunktsenergie 9\.26/.test(info) && /< 0\.05/.test(info) && /relativ/.test(info),
+          info.slice(0, 120));
+    var geworfen = false;
+    try { M._dienstSchwingungen({ schwingungen: [{ freq: 1, ir: 0, mode: [[0, 0, 1]] }] }); }
+    catch (e) { geworfen = /passen nicht/.test(e.message); }
+    pruef("Schwingungen zur falschen Atomzahl werden abgewiesen", geworfen);
+
+    var E = M._eigenschaftenSetzen(J);
+    pruef("Eigenschaften werden angezeigt",
+          E && /2\.215 D/.test(document.getElementById("eigTabelle").textContent) &&
+          /Mulliken/.test(document.getElementById("eigTabelle").textContent),
+          document.getElementById("eigMarke").textContent);
+    document.getElementById("eigLadungen").checked = true;
+    document.getElementById("eigLadungen").dispatchEvent(new Event("change"));
+    pruef("Ladungen als Etiketten im Bild",
+          document.querySelectorAll("#etiketten .ladung").length === 3 &&
+          document.querySelectorAll("#etiketten .ladung.neg").length === 1);
+    var E2 = M._eigenschaftenSetzen({ s2: 0.999, ladungen: [0.0, 0.0], dipol: null });
+    pruef("Ladungen zur falschen Atomzahl werden verworfen, <S**2> bleibt",
+          E2 && E2.ladungen === null && E2.s2 === 0.999 &&
+          /Spinsymmetrie gebrochen/.test(document.getElementById("eigTabelle").textContent));
+    M._merken();
+    pruef("jede Bearbeitung verwirft die Eigenschaften",
+          M._eigenschaften() === null && document.querySelectorAll("#etiketten .ladung").length === 0);
+    document.getElementById("eigLadungen").checked = false;
+
+    // Auftragskopf: Umgebung und UHF-Singulett
+    var aus = document.getElementById("rechnerArt");
+    function waehle(wert) { aus.value = wert; aus.dispatchEvent(new Event("change", { bubbles: true })); }
+    document.getElementById("multiplizitaet").value = "1";
+    waehle("pm6");
+    document.getElementById("rechnerLoesung").value = "wasser";
+    document.getElementById("pm6Uhf").checked = true;
+    document.getElementById("pm6Uhf").dispatchEvent(new Event("change"));
+    var a = M._auftragKopf("sp");
+    pruef("PM6 schickt Loesungsmittel und UHF-Singulett",
+          a.loesungsmittel === "wasser" && a.uhf_singulett === true && !("biradikal" in a),
+          JSON.stringify({ l: a.loesungsmittel, u: a.uhf_singulett }));
+    document.getElementById("pm6Uhf").checked = false;
+    document.getElementById("rechnerLoesung").value = "";
+    a = M._auftragKopf("sp");
+    pruef("Gasphase: kein Loesungsmittel im Auftrag", !("loesungsmittel" in a));
+    waehle("kraftfeld");
+});
+
+// ---- Optimierungsverlauf vom Server (ohne Netz) ----
+block("Optimierungsverlauf vom Server", function () {
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    var J = { ok: true, methode: "pm6", einheit: "kcal/mol", energie: -54.31,
+              verlauf: [
+                  { schritt: 1, energie: -53.58, gradient: 33.6, koord: [0, 0, 0.117, 0, 0.757, -0.469, 0, -0.757, -0.469] },
+                  { schritt: 2, energie: -54.20, gradient: 8.1,  koord: [0, 0, 0.118, 0, 0.765, -0.460, 0, -0.765, -0.460] },
+                  { schritt: 3, energie: -54.31, gradient: 0.01, koord: [0, 0, 0.119, 0, 0.766, -0.439, 0, -0.766, -0.439] }] };
+    var v = M._dienstVerlauf(J);
+    pruef("Serververlauf wird zur Kurve", v && M._kurvenPunkte() === 3, M._kurvenPunkte() + " Punkte");
+    var kopf = document.querySelector("#tabelle th:last-child").textContent;
+    pruef("Tabelle nennt die Gradientennorm, nicht |F|max", /Gradient/.test(kopf), kopf);
+    pruef("Bildungsenthalpien stehen absolut da",
+          Math.abs(v.verlauf[2].E + 54.31) < 1e-9 && /^E \//.test(v.verlauf.yText));
+    M.punktZeigen(0);
+    var a = M.molekuel().atome[1];
+    pruef("ein Klick holt die Geometrie dieses Schritts zurueck",
+          Math.abs(a.y - 0.757) < 1e-6 && Math.abs(a.z + 0.469) < 1e-6, a.y.toFixed(3) + " " + a.z.toFixed(3));
+
+    // Hartree: relativ zum letzten Schritt, sonst stuende -7000 auf der Achse.
+    J.einheit = "Eh"; J.methode = "gfn2";
+    J.verlauf.forEach(function (p, i) { p.energie = -5.07 + 0.001 * (2 - i); });
+    v = M._dienstVerlauf(J);
+    pruef("Hartree-Verlauf relativ zum Ende in kcal/mol",
+          Math.abs(v.verlauf[2].E) < 1e-9 && Math.abs(v.verlauf[0].E - 2 * 0.6275094740631) < 1e-6 &&
+          /E\(Ende\)/.test(v.verlauf.yText), v.verlauf[0].E.toFixed(3));
+
+    J.verlauf[1].koord = [0, 0, 0];
+    pruef("Verlauf zur falschen Atomzahl wird verworfen", M._dienstVerlauf(J) === null);
+});
+
 // ---- Rechenzeit ----
 // Nicht die Grafik, sondern das Kraftfeld: es laeuft zwoelfmal je Bild, also
 // muessen zwoelf Schritte deutlich unter 16.7 ms bleiben, damit die Optimierung
@@ -1227,6 +1576,12 @@ block("Rechendienst-Anbindung", function () {
         pruef(n + " Atome: 12 Kraftfeldschritte unter 16.7 ms", jeBild < 16.7,
               "Laden " + tLaden.toFixed(0) + " ms, " + jeSchritt.toFixed(2) +
               " ms/Schritt, " + jeBild.toFixed(1) + " ms/Bild");
+        var t2 = performance.now();
+        var S = M.frequenzen();
+        var tFreq = performance.now() - t2;
+        pruef(n + " Atome: Frequenzen im Browser unter 5 s",
+              tFreq < 5000 && S && S.liste.length === 3 * n - 6,
+              tFreq.toFixed(0) + " ms, " + (S ? S.liste.length : 0) + " Schwingungen");
     });
 })();
 

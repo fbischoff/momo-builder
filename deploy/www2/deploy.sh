@@ -237,6 +237,8 @@ fass, grund = j.get("fassungen", {}), j.get("gruende", {})
 for m, da in sorted(j.get("methoden", {}).items()):
     if da:
         print("  %-5s ok   %s" % (m, fass.get(m, "Fassung unbekannt")))
+    elif "abgeschaltet" in str(grund.get(m, "")):
+        print("  %-5s aus  (abgeschaltet, MOLBAU_METHODEN)" % m)
     else:
         print("  %-5s FEHLT" % m)
         for teil in str(grund.get(m, "ohne Begruendung")).split(" | "):

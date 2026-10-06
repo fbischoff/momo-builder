@@ -36,7 +36,13 @@ label.schalter { display: flex; align-items: center; gap: 5px; cursor: pointer; 
 
 /* ---- Hauptbereich ---- */
 #mitte { flex: 1; display: flex; min-height: 0; }
-#ansicht { flex: 1; position: relative; min-width: 0; background: #e8ecf0; }
+/* min-height: 0 und overflow: hidden, weil die Leinwand eine feste Pixelgroesse
+   hat (die vom letzten ansichtAnpassen). Ohne die beiden schrumpft die Ansicht
+   nie unter diese Groesse: geht die Schublade auf, wird #mitte hoeher als sein
+   Platz und schiebt sich unter die Schublade - im schmalen Layout samt
+   Seitenleiste (nachgemessen: bis zu 193 px). */
+#ansicht { flex: 1; position: relative; min-width: 0; min-height: 0; overflow: hidden;
+           background: #e8ecf0; }
 /* touch-action: none ist auf dem Tablet Pflicht. Ohne das deutet Safari jede
    Beruehrung der Flaeche als Scrollen oder Zoomen, bricht die Zeigerfolge mit
    pointercancel ab - und es kommt nie ein pointerup an, mit dem sich ein Atom
@@ -183,6 +189,20 @@ details.block > summary:hover { color: #2c6fb5; }
     display: flex; align-items: center; justify-content: center;
 }
 
+/* ---- Eigenschaften und Schwingungen ---- */
+#eigTabelle table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 6px; }
+#eigTabelle td { padding: 2px 0; }
+#eigTabelle td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+#etiketten .ladung {
+    position: absolute; transform: translate(-50%, -50%);
+    font-size: 11px; font-weight: 600; padding: 0 3px; border-radius: 3px;
+    background: rgba(255,255,255,.85); white-space: nowrap;
+}
+#etiketten .ladung.neg { color: #c0392b; }
+#etiketten .ladung.pos { color: #2c6fb5; }
+td.imag { color: #c0392b; font-weight: 600; }
+#schwingInfo .warnung { color: #c0392b; }
+
 /* ---- Untere Schublade ---- */
 #schublade {
     border-top: 1px solid #c8c8c8; background: #fff; flex-shrink: 0;
@@ -239,14 +259,23 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
 
 /* Schmale Fenster und Tablets im Hochformat: die Seitenleiste wandert unter
    die Ansicht. Dabei wird "Geometrie" nach vorn geholt - stuende der Block an
-   seinem gewohnten Platz, laegen "Optimieren" und die Export-Knoepfe unterhalb
-   des sichtbaren Bereichs und waeren nur durch Scrollen der Leiste erreichbar. */
+   seinem gewohnten Platz, laegen "Optimieren" und "Frequenzen" unterhalb
+   des sichtbaren Bereichs und waeren nur durch Scrollen der Leiste erreichbar.
+
+   flex-shrink: 0 ist kein Schmuck. Die Leiste ist hier eine Flex-Spalte mit
+   Hoehendeckel, und ohne die Zeile duerfen ihre Abschnitte schmaler werden
+   als ihr Inhalt - der laeuft dann ueber den naechsten Abschnitt hinweg,
+   statt dass die Leiste scrollt. */
 @media (max-width: 960px) {
     #mitte { flex-direction: column; }
     #seitenleiste {
         width: auto; border-left: none; border-top: 1px solid #c8c8c8;
-        max-height: 52%; display: flex; flex-direction: column;
+        max-height: 40%; display: flex; flex-direction: column;
     }
+    #seitenleiste > * { flex-shrink: 0; }
+    /* Leiste und Schublade scrollen beide; die Ansicht kann es nicht. Sie
+       bekommt deshalb den Rest, und der soll fuer ein Molekuel reichen. */
+    #schublade { max-height: 36%; }
     #seitenleiste .block { order: 3; }
     #seitenleiste .block-geometrie { order: 1; }
 }
@@ -322,6 +351,10 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     <tr><td><b>Als Zwang uebernehmen</b></td><td>haelt die Groesse bei jeder Optimierung fest</td></tr>
                     <tr><td>Verschieben: Klick auf Bindung</td><td>waehlt das Fragment auf dieser Seite, Ziehen bewegt es</td></tr>
                     <tr><td>Scan</td><td>faehrt eine Bedingung ab und zeichnet die Energie auf</td></tr>
+                    <tr><td>Scan: <b>Ganze Gruppe drehen</b></td><td>bei einem Diederwinkel laeuft der zweite um dieselbe Bindung mit - sonst verbiegt sich z.&thinsp;B. Ethen, statt sich zu verdrillen</td></tr>
+                    <tr><td><b>Frequenzen</b></td><td>Schwingungen an der Geometrie, wie sie ist - erst optimieren. Klick auf eine Linie oder Zeile spielt sie ab</td></tr>
+                    <tr><td>Imaginaere Frequenz (rot, &bdquo;i&ldquo;)</td><td>Sattelpunkt: <b>Entlang auslenken</b>, dann optimieren</td></tr>
+                    <tr><td>Eigenschaften</td><td>Dipolmoment, Atomladungen, &lang;S&sup2;&rang; - von jeder Serverrechnung</td></tr>
                     <tr><td colspan="2" style="padding-top:10px"><b>Auf dem Tablet</b></td></tr>
                     <tr><td>Tippen</td><td>wie Klicken</td></tr>
                     <tr><td>Lang druecken</td><td>loescht (statt Rechtsklick)</td></tr>
@@ -356,18 +389,25 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <summary>Rechner <span id="rechnerMarke"></span></summary>
                 <div class="feldzeile">
                     <label for="rechnerArt">Methode</label>
-                    <select id="rechnerArt" style="flex:1">
+                    <select id="rechnerArt" style="flex:1" autocomplete="off">
                         <option value="kraftfeld">Kraftfeld (UFF-artig, im Browser)</option>
-                        <option value="gfn2">GFN2-xTB (xtb, auf dem Server)</option>
                         <option value="pm6">PM6 (MOPAC, auf dem Server)</option>
                     </select>
                 </div>
                 <div id="dienstFelder" style="display:none">
-                    <div class="feldzeile" id="pm6Felder" style="display:none">
-                        <label for="pm6Biradikal" title="OPEN(2,2) C.I.=2 - zwei Determinanten statt einer">Diradikal</label>
-                        <input type="checkbox" id="pm6Biradikal">
-                        <span class="hinweis" style="flex:1">fuer offenschalige Singuletts
-                            (verdrilltes Ethen); ohne das rechnet PM6 mit einer Determinante</span>
+                    <div class="feldzeile">
+                        <label for="rechnerLoesung" title="Implizites Loesungsmittel, COSMO-Modell">Umgebung</label>
+                        <select id="rechnerLoesung" style="flex:1" autocomplete="off">
+                            <option value="">Gasphase</option>
+                        </select>
+                    </div>
+                    <div id="pm6Felder" style="display:none">
+                        <div class="feldzeile">
+                            <label for="pm6Uhf" title="UHF mit Multiplizitaet 1 - Alpha und Beta duerfen verschiedene Orbitale haben">UHF-Singulett</label>
+                            <input type="checkbox" id="pm6Uhf" autocomplete="off">
+                            <span class="hinweis" style="flex:1">gebrochene Spinsymmetrie fuer offenschalige
+                                Singuletts: H<sub>2</sub> auseinanderziehen, Ethen verdrillen; &lang;S&sup2;&rang; kommt mit</span>
+                        </div>
                     </div>
                     <div class="feldzeile">
                         <label for="dienstUrl">Dienst</label>
@@ -414,9 +454,30 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                         <label for="scanPunkte">Punkte</label>
                         <input type="number" id="scanPunkte" value="19" min="2" max="200" step="1">
                     </div>
+                    <div class="feldzeile" id="scanGruppeZeile" style="display:none">
+                        <label style="width:auto"><input type="checkbox" id="scanGruppe" checked>
+                            Ganze Gruppe drehen</label>
+                        <span class="hinweis" id="scanGruppeText" style="flex:1"></span>
+                    </div>
                     <div class="knopfreihe">
                         <button class="haupt" id="btnScan">Scan starten</button>
                     </div>
+                </div>
+            </details>
+
+            <details class="block block-eigenschaften" id="abschnittEigenschaften">
+                <summary>Eigenschaften <span id="eigMarke"></span></summary>
+                <p class="hinweis" id="eigHinweis">
+                    Dipolmoment und Atomladungen kommen mit jeder Rechnung auf
+                    dem Server (PM6) - hier oder beim Optimieren.
+                </p>
+                <div id="eigTabelle"></div>
+                <div class="feldzeile" id="eigSchalter" style="display:none">
+                    <label style="width:auto"><input type="checkbox" id="eigLadungen"> Ladungen im Bild</label>
+                    <label style="width:auto" title="Von - nach +, wie das Dipolmoment selbst (Summe q r). In der Chemie wird oft andersherum gezeichnet, mit dem Kreuzpfeil zum negativen Ende."><input type="checkbox" id="eigDipol"> Dipolpfeil (&minus; &rarr; +)</label>
+                </div>
+                <div class="knopfreihe">
+                    <button id="btnEinzelpunkt" title="Einzelpunkt an der Geometrie, wie sie ist">Ohne Optimieren rechnen</button>
                 </div>
             </details>
 
@@ -424,6 +485,7 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <h2>Geometrie</h2>
                 <div class="knopfreihe">
                     <button class="haupt" id="btnOpt">Optimieren</button>
+                    <button id="btnFreq" title="Hesse-Matrix an der Geometrie, wie sie ist">Frequenzen</button>
                     <button id="btnHzu">H absaettigen</button>
                     <button id="btnZentrieren">Zentrieren</button>
                 </div>
@@ -444,15 +506,6 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <div class="knopfreihe">
                     <button id="btnLaden">XYZ laden</button>
                     <button id="btnXyz">XYZ speichern</button>
-                </div>
-            </div>
-
-            <div class="block">
-                <h2>Export fuer Rechnungen</h2>
-                <div class="knopfreihe">
-                    <button id="btnTm">TURBOMOLE</button>
-                    <button id="btnMad">MADNESS</button>
-                    <button id="btnPsi">Psi4</button>
                 </div>
             </div>
 
@@ -478,7 +531,15 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 Auf einen Punkt klicken zeigt die Struktur dazu.
                 Mit <kbd>&larr;</kbd> und <kbd>&rarr;</kbd> durch die Punkte blaettern.
             </p>
+            <p class="hinweis" id="schwingInfo" style="display:none"></p>
             <canvas id="graph"></canvas>
+            <div id="schwingFelder" class="feldzeile" style="display:none">
+                <label for="schwingAmplitude" style="width:auto">Auslenkung</label>
+                <input type="range" id="schwingAmplitude" min="0.1" max="0.8" step="0.05" value="0.35" style="flex:1">
+                <label style="width:auto"><input type="checkbox" id="schwingPfeile" checked> Pfeile</label>
+                <button id="btnAuslenken" style="display:none"
+                        title="Die Geometrie ein Stueck entlang dieser Schwingung verschieben - danach optimieren">Entlang auslenken</button>
+            </div>
             <div id="graphKnoepfe" class="knopfreihe">
                 <button id="btnAbspielen" title="Punkte nacheinander zeigen">Abspielen</button>
                 <button id="btnGraphPng">Graph als PNG</button>
@@ -662,6 +723,24 @@ ELEMENT_ROH.forEach(function (zeile, i) {
     NACH_SYMBOL[el.symbol.toLowerCase()] = el;
 });
 
+// Mittlere Atommassen in u, nach Ordnungszahl - fuer die Schwingungsanalyse.
+// Ab Francium die Massenzahl des langlebigsten Isotops; dort gibt es keine
+// mittlere Masse, und rechnen wird damit ohnehin niemand.
+[1.008, 4.0026, 6.94, 9.0122, 10.81, 12.011, 14.007, 15.999, 18.998, 20.180,
+ 22.990, 24.305, 26.982, 28.085, 30.974, 32.06, 35.45, 39.948, 39.098, 40.078,
+ 44.956, 47.867, 50.942, 51.996, 54.938, 55.845, 58.933, 58.693, 63.546, 65.38,
+ 69.723, 72.630, 74.922, 78.971, 79.904, 83.798, 85.468, 87.62, 88.906, 91.224,
+ 92.906, 95.95, 97, 101.07, 102.91, 106.42, 107.87, 112.41, 114.82, 118.71,
+ 121.76, 127.60, 126.90, 131.29, 132.91, 137.33, 138.91, 140.12, 140.91, 144.24,
+ 145, 150.36, 151.96, 157.25, 158.93, 162.50, 164.93, 167.26, 168.93, 173.05,
+ 174.97, 178.49, 180.95, 183.84, 186.21, 190.23, 192.22, 195.08, 196.97, 200.59,
+ 204.38, 207.2, 208.98, 209, 210, 222, 223, 226, 227, 232.04,
+ 231.04, 238.03, 237, 244, 243, 247, 247, 251, 252, 257,
+ 258, 259, 266, 267, 268, 269, 270, 269, 278, 281,
+ 282, 285, 286, 289, 290, 293, 294, 294].forEach(function (m, i) {
+    if (ELEMENTE[i + 1]) ELEMENTE[i + 1].masse = m;
+});
+
 function elementVonSymbol(sym) {
     return NACH_SYMBOL[String(sym).toLowerCase()] || null;
 }
@@ -814,6 +893,10 @@ function merken() {
     // naechste Klick auf einen Punkt legt dann wieder einen eigenen
     // Undo-Schritt an.
     blaetternAktiv = false;
+    // Schwingungen und Eigenschaften gehoeren zur Geometrie, an der gerechnet
+    // wurde. Nach einer Bearbeitung beschrieben sie ein anderes Molekuel.
+    schwingungenVerwerfen();
+    eigenschaftenVerwerfen();
     undoStapel.push(schnappschuss());
     if (undoStapel.length > UNDO_TIEFE) undoStapel.shift();
     redoStapel.length = 0;
@@ -821,6 +904,8 @@ function merken() {
 
 function zustandSetzen(text) {
     blaetternAktiv = false;
+    schwingungenVerwerfen();
+    eigenschaftenVerwerfen();
     gewaehlterPunkt = -1;
     molekuel = JSON.parse(text);
     // naechsteId muss ueber allen geladenen IDs liegen, sonst kollidieren neue Atome.
@@ -2272,10 +2357,17 @@ function pruefeGradient() {
 // automat gebaut, damit er haeppchenweise im Zeichentakt laufen kann und man
 // das Molekuel dabei wandern sieht.
 
-function Scan(bedingungen, nr, start, ende, punkte, schwelle) {
+// mit: Atom-IDs eines Diederwinkels, der im Gleichschritt mitlaeuft (siehe
+// partnerDieder) - er bekommt an jedem Punkt denselben Sollwert.
+function Scan(bedingungen, nr, start, ende, punkte, schwelle, mit) {
     this.zwaenge = bedingungen.map(function (b) {
         return zwangAnlegen(b.typ, b.ids, b.wert);
     });
+    this.mitNr   = -1;
+    if (mit) {
+        this.zwaenge.push(zwangAnlegen("dieder", mit, start));
+        this.mitNr = this.zwaenge.length - 1;
+    }
     this.nr      = nr;              // welche Bedingung gefahren wird
     this.start   = start;
     this.ende    = ende;
@@ -2307,6 +2399,7 @@ Scan.prototype.einSchritt = function () {
         if (z.typ === "winkel") {
             z.tol = Math.max(Math.abs(Math.sin(soll * Math.PI/180)), 0.05) * ZWANG_TOL;
         }
+        if (this.mitNr >= 0) this.zwaenge[this.mitNr].ziel = z.ziel;
         // Startgeometrie ist die konvergierte des vorigen Punktes - das haelt
         // den Scan stetig, statt an jedem Punkt in ein anderes Minimum zu fallen.
         this.lauf = new FireLauf(this.zwaenge, this.schwelle, true);
@@ -2479,9 +2572,14 @@ function bindungBauen(b, nachb) {
 var HOCH = new THREE.Vector3(0, 1, 0);
 var tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpR = new THREE.Vector3();
 
-function bindungenAusrichten(eintrag) {
+// lage(id) liefert die Position eines Atoms; ohne sie die des Molekuels.
+// Die Schwingungsanimation gibt eine eigene mit - sie bewegt nur die Netze,
+// nie die Atome: so kann eine ausgelenkte Geometrie nicht versehentlich in
+// einen Undo-Schritt, eine Datei oder eine Rechnung geraten.
+function bindungenAusrichten(eintrag, lage) {
+    lage = lage || atomNachId;
     eintrag.teile.forEach(function (t) {
-        var p1 = atomNachId(t.von), p2 = atomNachId(t.nach);
+        var p1 = lage(t.von), p2 = lage(t.nach);
         if (!p1 || !p2) return;
         var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2, mz = (p1.z + p2.z) / 2;
         tmpA.set(p1.x + t.quer.x * t.versch, p1.y + t.quer.y * t.versch, p1.z + t.quer.z * t.versch);
@@ -2503,7 +2601,22 @@ function positionenAktualisieren() {
         var a = atomNachId(an.id);
         if (a) an.mesh.position.set(a.x, a.y, a.z);
     });
-    bindNetze.forEach(bindungenAusrichten);
+    bindNetze.forEach(function (b) { bindungenAusrichten(b); });
+}
+
+// Netze an Koordinaten setzen, ohne das Molekuel anzufassen. pos ist ein Feld
+// x0 y0 z0 x1 ... in der Reihenfolge von molekuel.atome.
+function netzeSetzen(pos) {
+    var lage = {};
+    molekuel.atome.forEach(function (a, i) {
+        lage[a.id] = { x: pos[3*i], y: pos[3*i+1], z: pos[3*i+2] };
+    });
+    atomNetze.forEach(function (an) {
+        var p = lage[an.id];
+        if (p) an.mesh.position.set(p.x, p.y, p.z);
+    });
+    var nach = function (id) { return lage[id]; };
+    bindNetze.forEach(function (b) { bindungenAusrichten(b, nach); });
 }
 
 function auswahlZeigen() {
@@ -3071,6 +3184,7 @@ function aufSchirm(p) {
 
 function etikettenZeichnen() {
     etikettenEbene.innerHTML = "";
+    ladungenZeichnen();
     var ids = auswahl.atome;
     if (!ids.length || werkzeug !== "messen") return;
 
@@ -3273,48 +3387,10 @@ function elementWahlZeigen() {
 }
 
 // =====================================================================
-// EXPORT
+// LADUNG UND MULTIPLIZITAET
 // =====================================================================
-var BOHR = 1.8897261246257702;      // A -> Bohr
-
 function ladung()        { return parseInt(document.getElementById("ladung").value, 10) || 0; }
 function multiplizitaet(){ return Math.max(1, parseInt(document.getElementById("multiplizitaet").value, 10) || 1); }
-
-// TURBOMOLE: Koordinaten in Bohr, Symbol klein und hinten. Format geprueft
-// gegen eine echte coord-Datei aus Chemische_Bindung/MO-Theorie/calculations/co.
-function alsTurbomole() {
-    var z = ["$coord"];
-    molekuel.atome.forEach(function (a) {
-        z.push(f(a.x * BOHR, 22, 14) + f(a.y * BOHR, 22, 14) + f(a.z * BOHR, 22, 14) +
-               "  " + ELEMENTE[a.el].symbol.toLowerCase());
-    });
-    z.push("$end");
-    return z.join("\n") + "\n";
-}
-
-// MADNESS moldft. "units angstrom" wird unterstuetzt (molecule.cc wandelt
-// intern in atomare Einheiten um); ohne die Zeile waeren die Zahlen Bohr.
-function alsMadness() {
-    var z = ["dft", "  xc hf", "  charge " + ladung(), "end", "", "geometry", "  units angstrom"];
-    molekuel.atome.forEach(function (a) {
-        z.push("  " + ELEMENTE[a.el].symbol.toLowerCase().padEnd(3) +
-               f(a.x, 16, 8) + f(a.y, 16, 8) + f(a.z, 16, 8));
-    });
-    z.push("end");
-    return z.join("\n") + "\n";
-}
-
-function alsPsi4() {
-    var z = ["# erzeugt vom Molekuelbaukasten", "",
-             "molecule {", "  " + ladung() + " " + multiplizitaet()];
-    molekuel.atome.forEach(function (a) {
-        z.push("  " + ELEMENTE[a.el].symbol.padEnd(3) +
-               f(a.x, 16, 8) + f(a.y, 16, 8) + f(a.z, 16, 8));
-    });
-    z.push("  units angstrom", "}", "",
-           "set basis def2-SVP", "energy('scf')", "");
-    return z.join("\n");
-}
 
 // Herunterladen ohne fetch: Blob plus ein unsichtbarer Verweis. fetch und
 // XMLHttpRequest sind unter file:// gesperrt, deshalb geht es nur so.
@@ -3518,6 +3594,52 @@ function grenzeWinkel(typ, w) {
     return Math.max(0.5, Math.min(179.5, w));
 }
 
+// Der zweite Diederwinkel um dieselbe Bindung, der beim Verdrillen mitlaufen
+// muss. Ein einzelner H-C-C-H haelt eine Ethen-Doppelbindung nicht fest: jede
+// Methode haelt ihn ein, indem sie das eine H aus der Ebene biegt, waehrend
+// der Rest stehenbleibt - und bei etwa 140 Grad springt der Weg auf den
+// anderen Ast (40 bis 60 kcal/mol in einem Schritt). Erst mit dem Partner ist
+// es eine Drehung der ganzen Gruppe.
+//
+// Gesucht wird unter den uebrigen Nachbarn m von j und n von k das Paar,
+// dessen Dieder m-j-k-n jetzt am naechsten am gescannten liegt: beide laufen
+// mit demselben Wert, also muessen sie zusammenpassen. Liegt keines naeher als
+// 25 Grad - oder hat j oder k keinen weiteren Nachbarn wie das O im Methanol,
+// wo ein einzelnes H sich ohnehin ganz dreht -, gibt es keinen Partner.
+function partnerDieder(ids) {
+    if (!ids || ids.length !== 4) return null;
+    var nb = nachbarn(), i = ids[0], j = ids[1], k = ids[2], l = ids[3];
+    var phi = koordinateAusIds(ids);
+    if (!phi) return null;
+    var best = null, bestD = 25;
+    (nb[j] || []).forEach(function (m) {
+        if (m.id === i || m.id === k) return;
+        (nb[k] || []).forEach(function (n) {
+            if (n.id === l || n.id === j || n.id === m.id) return;
+            var q = koordinateAusIds([m.id, j, k, n.id]);
+            if (!q) return;
+            var d = Math.abs(((q.anzeige - phi.anzeige + 540) % 360) - 180);
+            if (d < bestD) { bestD = d; best = [m.id, j, k, n.id]; }
+        });
+    });
+    return best;
+}
+
+// Der Partner fuer den Scan, wie er gerade eingestellt ist - oder null.
+function scanPartner() {
+    var z = zwaengeUI[document.getElementById("scanWelche").value | 0];
+    if (!z || z.typ !== "dieder" || !document.getElementById("scanGruppe").checked) return null;
+    return partnerDieder(z.ids);
+}
+
+function scanGruppeZeigen() {
+    var z = zwaengeUI[document.getElementById("scanWelche").value | 0];
+    var p = z && z.typ === "dieder" ? partnerDieder(z.ids) : null;
+    document.getElementById("scanGruppeZeile").style.display = p ? "flex" : "none";
+    if (p) document.getElementById("scanGruppeText").textContent =
+        zwangBeschreibung({ typ: "dieder", ids: p }).replace(/^\S+ /, "") + " laeuft mit";
+}
+
 function scanFelderFuellen() {
     var aus = document.getElementById("scanWelche");
     var felder = document.getElementById("scanFelder");
@@ -3534,6 +3656,7 @@ function scanFelderFuellen() {
     if (vorher && vorher < zwaengeUI.length) aus.value = vorher;
     felder.style.display = zwaengeUI.length ? "block" : "none";
     hinweis.style.display = zwaengeUI.length ? "none" : "block";
+    scanGruppeZeigen();
 
     var z = zwaengeUI[aus.value | 0];
     if (z) {
@@ -3569,7 +3692,7 @@ function scanStarten() {
     merken();
     abspielenStoppen();
     kurveSetzen(null, null, null);
-    scanLauf = new Scan(zwaengeUI, nr, von, bis, np);
+    scanLauf = new Scan(zwaengeUI, nr, von, bis, np, undefined, scanPartner());
     document.getElementById("btnScan").textContent = "Scan anhalten";
     schubladeOeffnen("Scan", true);
 }
@@ -3632,6 +3755,9 @@ function scanTakt() {
 // Gesamtenergien in Hartree, MOPAC Bildungsenthalpien in kcal/mol. Das ist
 // nicht nur eine andere Einheit, sondern eine andere Groesse - Absolutwerte
 // der beiden sind nicht vergleichbar, Differenzen schon.
+// GFN2-xTB steht nicht mehr in der Auswahl (und der Dienst lehnt es ab,
+// siehe METHODEN_AN im Rechenkern). Der Eintrag bleibt, damit eine alte
+// Antwort oder ein wieder eingeschalteter Dienst lesbar benannt wird.
 var METHODEN = {
     gfn2: { name: "GFN2-xTB", kurz: "xTB", programm: "xtb" },
     pm6:  { name: "PM6",      kurz: "PM6", programm: "MOPAC" }
@@ -3738,10 +3864,10 @@ function uhfFuerDienst() { return Math.max(0, multiplizitaet() - 1); }
 function auftragKopf(art) {
     var a = { auftrag: art, methode: rechner.art, atome: atomeFuerDienst(),
               ladung: ladung(), uhf: uhfFuerDienst(), zwaenge: zwaengeFuerDienst() };
-    if (rechner.art === "pm6" && document.getElementById("pm6Biradikal").checked) {
-        a.biradikal = true;
-        a.uhf = 0;         // BIRADICAL ist der offenschalige Singulett
+    if (rechner.art === "pm6" && document.getElementById("pm6Uhf").checked) {
+        a.uhf_singulett = true;
     }
+    if (loesungsmittel()) a.loesungsmittel = loesungsmittel();
     return a;
 }
 
@@ -3863,8 +3989,9 @@ function methodenListeAuffrischen() {
 
 function dienstBeschaeftigt(an, was) {
     rechner.laeuft = an;
-    document.getElementById("btnOpt").disabled = an;
-    document.getElementById("btnScan").disabled = an;
+    ["btnOpt", "btnScan", "btnFreq", "btnEinzelpunkt"].forEach(function (id) {
+        document.getElementById(id).disabled = an;
+    });
     if (an) melde(was + " laeuft auf dem Server (" + methodenName() + ") ...");
 }
 
@@ -3875,17 +4002,47 @@ function dienstOptimieren() {
         .then(function (j) {
             merken();
             koordinatenUebernehmen(j.geometrie);
-            kurveSetzen(null, null, null);
+            var v = dienstVerlaufVerpacken(j);
+            kurveSetzen(null, v ? v.verlauf : null, v ? v.bilder : null);
+            if (v) schubladeOeffnen("Optimierung (" + antwortMethode(j) +
+                                    umgebungText(j.loesungsmittel, j.methode) + ")", false);
             positionenAktualisieren(); messwertAktualisieren(); statusAktualisieren();
             graphZeichnen(); tabelleZeichnen();
-            document.getElementById("energie").textContent =
-                "E = " + j.energie.toFixed(6) + " " + (j.einheit || "") +
-                " (" + methodenName() + ")";
+            dienstEnergieZeigen(j);
+            eigenschaftenSetzen(j);
             dienstGelungen(j);
             melde(methodenName() + " fertig in " + j.sekunden + " s");
         })
         .catch(function (e) { melde(methodenName() + ": " + e.message, true); })
         .then(function () { dienstBeschaeftigt(false); });
+}
+
+// Der Optimierungsverlauf vom Server in die Gestalt, die der Kraftfeldlauf
+// hinterlaesst: verlauf [{schritt, E, maxKraft}] fuer Kurve und Tabelle,
+// bilder [{schritt, E, pos}] fuer die anklickbaren Punkte. Damit verhalten
+// sich beide gleich, bis hin zum Zurueckholen einer Zwischengeometrie.
+//
+// Energien in kcal/mol. PM6 liefert Bildungsenthalpien, die stehen absolut da
+// wie beim Kraftfeld; eine Gesamtenergie in Hartree (xtb) wird relativ zum
+// letzten Schritt gezeigt - absolut waeren es Zahlen um -7000 kcal/mol, auf
+// denen niemand eine Kurve ablesen kann. Was die Kraftspalte zeigt, sagt der
+// Verlauf selbst: der Server liefert eine Gradientennorm, kein |F|max.
+function dienstVerlaufVerpacken(j) {
+    var v = j.verlauf || [], n = molekuel.atome.length;
+    if (!v.length || v.some(function (p) { return !p.koord || p.koord.length !== 3 * n; }))
+        return null;
+    var faktor = nachKcal(j.einheit || "kcal/mol");
+    var bezug = (j.einheit || "kcal/mol") === "kcal/mol" ? 0 : v[v.length - 1].energie;
+    var verlauf = [], bilder = [];
+    v.forEach(function (p) {
+        var E = (p.energie - bezug) * faktor;
+        verlauf.push({ schritt: p.schritt, E: E,
+                       maxKraft: typeof p.gradient === "number" ? p.gradient : NaN });
+        bilder.push({ schritt: p.schritt, E: E, pos: Float32Array.from(p.koord) });
+    });
+    verlauf.kraftName = j.einheit === "Eh" ? "|Gradient| / (Eh/a0)" : "|Gradient| / (kcal/mol/A)";
+    verlauf.yText = bezug ? "E - E(Ende) / (kcal/mol)" : "E / (kcal/mol)";
+    return { verlauf: verlauf, bilder: bilder };
 }
 
 // Das Ergebnis eines xtb-Scans so verpacken, dass Kurve, Tabelle und die
@@ -3932,8 +4089,8 @@ function dienstScanVerpacken(j, nr, von, bis) {
         alsTrajektorie: function () { return xyzBilder.join(""); },
         alsCsv: function () {
             var e = z.typ === "abstand" ? "A" : "Grad";
-            var r = ["# " + methodenName() + " relaxed scan ueber " + z.typ +
-                     " (" + e + ")",
+            var r = ["# " + antwortMethode(j) + umgebungText(j.loesungsmittel, j.methode) +
+                     " relaxed scan ueber " + z.typ + " (" + e + ")",
                      "soll;ist;E_rel_kcal_pro_mol;E_absolut_" + einheit.replace("/", "_pro_")];
             punkte.forEach(function (p) {
                 r.push([p.soll.toFixed(6), p.ist.toFixed(6),
@@ -3955,11 +4112,19 @@ function dienstScannen() {
     dienstBeschaeftigt(true, "Scan");
     var auf = auftragKopf("scan");
     auf.scan = { nr: nr, von: von, bis: bis, punkte: np };
+    var partner = scanPartner(), pos = {};
+    if (partner) {
+        molekuel.atome.forEach(function (a, i) { pos[a.id] = i + 1; });
+        auf.zwaenge.push({ typ: "dieder", atome: partner.map(function (id) { return pos[id]; }),
+                           wert: von });
+        auf.scan.gleichschritt = [auf.zwaenge.length - 1];
+    }
     dienstRufen(auf)
         .then(function (j) {
             merken();
             kurveSetzen(dienstScanVerpacken(j, nr, von, bis), null, null);
-            schubladeOeffnen("Scan (GFN2-xTB)", true);
+            schubladeOeffnen("Scan (" + antwortMethode(j) +
+                             umgebungText(j.loesungsmittel, j.methode) + ")", true);
             graphZeichnen(); tabelleZeichnen();
             punktZeigen(0);
             dienstGelungen(j);
@@ -3968,6 +4133,825 @@ function dienstScannen() {
         })
         .catch(function (e) { melde(methodenName() + ": " + e.message, true); })
         .then(function () { dienstBeschaeftigt(false); });
+}
+
+// =====================================================================
+// LOESUNGSMITTEL
+// =====================================================================
+// Dieselben Schluessel wie LOESUNGSMITTEL im Rechenkern - der weist ab, was
+// er nicht kennt, und auf seine Kommandozeile kommt nur, was dort steht.
+// Geordnet nach fallender Polaritaet.
+//
+// Die beiden Programme meinen damit nicht dasselbe Modell: xtb rechnet ALPB
+// mit eigens an GFN2 angepassten Parametern je Loesungsmittel, MOPAC COSMO,
+// das nur die Dielektrizitaetskonstante kennt. Deshalb steht das Modell in
+// jeder Anzeige mit dabei.
+var LOESUNGSMITTEL = [
+    ["wasser", "Wasser"], ["dmso", "DMSO"], ["acetonitril", "Acetonitril"],
+    ["methanol", "Methanol"], ["ethanol", "Ethanol"], ["aceton", "Aceton"],
+    ["dichlormethan", "Dichlormethan"], ["thf", "THF"], ["chloroform", "Chloroform"],
+    ["toluol", "Toluol"], ["benzol", "Benzol"], ["hexan", "n-Hexan"]
+];
+
+function loesungsmittel() {
+    var e = document.getElementById("rechnerLoesung");
+    return e ? e.value : "";
+}
+
+// ", Wasser (ALPB)" - oder nichts in der Gasphase. Haengt hinter jeden
+// Methodennamen: Gasphase und Loesung auf derselben Kurve zu vergleichen
+// ist ein Fehler, den sonst nichts verriete.
+function umgebungText(schluessel, methode) {
+    if (!schluessel) return "";
+    var e = LOESUNGSMITTEL.filter(function (l) { return l[0] === schluessel; })[0];
+    return ", " + (e ? e[1] : schluessel) + " (" + (methode === "pm6" ? "COSMO" : "ALPB") + ")";
+}
+
+// Der Methodenname aus der Antwort, nicht aus der Auswahl: wer waehrend einer
+// Rechnung umschaltet, soll das Ergebnis nicht unter fremdem Namen sehen.
+function antwortMethode(j) {
+    return (METHODEN[j && j.methode] || {}).name || methodenName();
+}
+
+function dienstEnergieZeigen(j) {
+    document.getElementById("energie").textContent =
+        "E = " + j.energie.toFixed(6) + " " + (j.einheit || "") +
+        " (" + antwortMethode(j) + umgebungText(j.loesungsmittel, j.methode) + ")";
+}
+
+// =====================================================================
+// EIGENSCHAFTEN: DIPOLMOMENT, LADUNGEN, <S**2>
+// =====================================================================
+// Kommen mit jeder Serverrechnung und gehoeren zu genau der Geometrie, an
+// der gerechnet wurde. Deshalb verfallen sie bei jeder Bearbeitung (merken)
+// - ein Dipolpfeil an einem inzwischen umgebauten Molekuel zeigte etwas,
+// das es nicht gibt.
+var eigenschaften = null;
+var eigenGruppe = new THREE.Group();          // der Dipolpfeil
+szene.add(eigenGruppe);
+
+function eigenschaftenSetzen(j) {
+    var n = molekuel.atome.length;
+    var q = (j.ladungen && j.ladungen.length === n) ? j.ladungen : null;
+    if (!j.dipol && !q && typeof j.s2 !== "number") { eigenschaftenVerwerfen(); return; }
+    eigenschaften = {
+        dipol: j.dipol || null,
+        ladungen: q,
+        ladungsart: j.ladungsart || "",
+        s2: typeof j.s2 === "number" ? j.s2 : null,
+        multiplizitaet: multiplizitaet(),
+        quelle: antwortMethode(j) + umgebungText(j.loesungsmittel, j.methode),
+        ids: molekuel.atome.map(function (a) { return a.id; })
+    };
+    eigenschaftenZeichnen();
+}
+
+function eigenschaftenVerwerfen() {
+    if (!eigenschaften) return;
+    eigenschaften = null;
+    eigenschaftenZeichnen();
+}
+
+function eigenschaftenPassen() {
+    if (!eigenschaften) return false;
+    var at = molekuel.atome;
+    if (at.length !== eigenschaften.ids.length) return false;
+    for (var i = 0; i < at.length; i++) if (at[i].id !== eigenschaften.ids[i]) return false;
+    return true;
+}
+
+function ladungenSichtbar() {
+    var k = document.getElementById("eigLadungen");
+    return !!(k && k.checked && eigenschaften && eigenschaften.ladungen && eigenschaftenPassen());
+}
+
+function eigenschaftenZeichnen() {
+    var e = eigenschaften, h = "";
+    document.getElementById("eigHinweis").style.display = e ? "none" : "";
+    document.getElementById("eigSchalter").style.display = e ? "flex" : "none";
+    document.getElementById("eigMarke").textContent =
+        e && e.dipol ? e.dipol[3].toFixed(2) + " D" : "";
+    if (e) {
+        h = "<table>";
+        h += "<tr><td colspan=\"2\" class=\"hinweis\">" + escHtml(e.quelle) + "</td></tr>";
+        if (e.dipol) {
+            h += "<tr><td>Dipolmoment</td><td><b>" + e.dipol[3].toFixed(3) + " D</b></td></tr>" +
+                 "<tr><td>x / y / z</td><td>" + e.dipol.slice(0, 3).map(function (x) {
+                     return x.toFixed(3); }).join(" / ") + " D</td></tr>";
+        }
+        if (e.ladungen) {
+            var q = e.ladungen, imin = 0, imax = 0;
+            q.forEach(function (x, i) { if (x < q[imin]) imin = i; if (x > q[imax]) imax = i; });
+            h += "<tr><td>Ladungen</td><td>" + escHtml(e.ladungsart || "?") + "</td></tr>" +
+                 "<tr><td>negativste</td><td>" + atomName(imin) + " " + q[imin].toFixed(3) + "</td></tr>" +
+                 "<tr><td>positivste</td><td>" + atomName(imax) + " +" + q[imax].toFixed(3) + "</td></tr>";
+        }
+        if (e.s2 !== null) {
+            // Der reine Spinzustand hat S(S+1). Weicht der Wert deutlich ab,
+            // ist die Wellenfunktion eine Mischung - beim gestreckten H2 genau
+            // das, was die Dissoziation richtig macht.
+            var S = (e.multiplizitaet - 1) / 2, rein = S * (S + 1);
+            h += "<tr><td>&lang;S&sup2;&rang;</td><td>" + e.s2.toFixed(3) +
+                 " (rein " + rein.toFixed(2) + ")</td></tr>";
+            if (Math.abs(e.s2 - rein) > 0.1)
+                h += "<tr><td colspan=\"2\" class=\"hinweis\">Spinsymmetrie gebrochen - " +
+                     "die Wellenfunktion ist kein reiner Spinzustand mehr.</td></tr>";
+        }
+        h += "</table>";
+    }
+    document.getElementById("eigTabelle").innerHTML = h;
+    dipolPfeilZeichnen();
+    etikettenZeichnen();
+}
+
+function atomName(i) {
+    var a = molekuel.atome[i];
+    return a ? ELEMENTE[a.el].symbol + (i + 1) : "?";
+}
+
+function escHtml(t) {
+    return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Der Pfeil zeigt von - nach +, wie das Dipolmoment mu = Summe q r selbst.
+// In der Chemie wird oft andersherum gezeichnet (Kreuzpfeil zum negativen
+// Ende); deshalb steht die Richtung am Schalter dran.
+function dipolPfeilZeichnen() {
+    while (eigenGruppe.children.length) eigenGruppe.remove(eigenGruppe.children[0]);
+    var k = document.getElementById("eigDipol");
+    var e = eigenschaften;
+    if (!k || !k.checked || !e || !e.dipol || !eigenschaftenPassen()) return;
+    var d = new THREE.Vector3(e.dipol[0], e.dipol[1], e.dipol[2]);
+    if (d.length() < 0.05) return;            // unpolar: kein Pfeil statt eines Punktes
+    d.normalize();
+    // Vom Schwerpunkt bis ueber den Rand des Molekuels hinaus, plus ein Stueck
+    // je Debye: sonst steckt der Pfeil bei kleinen Molekuelen ganz in den
+    // Kugeln. Die Zahl steht im Abschnitt, der Pfeil zeigt die Richtung.
+    var mitte = schwerpunkt(), rand = 0;
+    molekuel.atome.forEach(function (a) {
+        var r = new THREE.Vector3(a.x - mitte.x, a.y - mitte.y, a.z - mitte.z).dot(d);
+        rand = Math.max(rand, r + kugelRadius(ELEMENTE[a.el]));
+    });
+    var laenge = rand + 0.4 + 0.4 * e.dipol[3];
+    // Als Koerper statt als Linie, und ueber allem gezeichnet: er geht durch
+    // das Molekuel hindurch und soll dort nicht verschwinden.
+    var mat = new THREE.MeshBasicMaterial({ color: 0x2c6fb5, depthTest: false, transparent: true, opacity: 0.85 });
+    var spitze = 0.32, schaft = laenge - spitze;
+    var stab = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, schaft, 12), mat);
+    var kegel = new THREE.Mesh(new THREE.ConeGeometry(0.13, spitze, 16), mat);
+    stab.position.y = schaft / 2;
+    kegel.position.y = schaft + spitze / 2;
+    var pfeil = new THREE.Group();
+    pfeil.add(stab); pfeil.add(kegel);
+    pfeil.position.set(mitte.x, mitte.y, mitte.z);
+    pfeil.quaternion.setFromUnitVectors(HOCH, d);
+    pfeil.renderOrder = stab.renderOrder = kegel.renderOrder = 10;
+    eigenGruppe.add(pfeil);
+}
+
+function schwerpunkt() {
+    var M = 0, s = { x: 0, y: 0, z: 0 };
+    molekuel.atome.forEach(function (a) {
+        var m = ELEMENTE[a.el].masse || 1;
+        M += m; s.x += m * a.x; s.y += m * a.y; s.z += m * a.z;
+    });
+    return M ? { x: s.x / M, y: s.y / M, z: s.z / M } : s;
+}
+
+// Ladungen als Etiketten an den Atomen. Gerufen von etikettenZeichnen(), das
+// die Ebene vorher leert.
+function ladungenZeichnen() {
+    if (!ladungenSichtbar()) return;
+    var q = eigenschaften.ladungen;
+    molekuel.atome.forEach(function (a, i) {
+        var s = aufSchirm(a);
+        if (!s.sichtbar) return;
+        var d = document.createElement("div");
+        d.className = "ladung " + (q[i] < 0 ? "neg" : "pos");
+        d.textContent = (q[i] > 0 ? "+" : "") + q[i].toFixed(2);
+        d.style.left = s.x + "px";
+        d.style.top  = s.y + "px";
+        etikettenEbene.appendChild(d);
+    });
+}
+
+function dienstEinzelpunkt() {
+    if (!dienstAktiv()) {
+        melde("Eigenschaften rechnet nur der Server - unter Rechner PM6 waehlen.", true);
+        document.getElementById("abschnittRechner").open = true;
+        return;
+    }
+    if (molekuel.atome.length < 1) { melde("Kein Molekuel.", true); return; }
+    dienstBeschaeftigt(true, "Einzelpunkt");
+    var auf = auftragKopf("sp");
+    // Ohne Zwaenge: eine Zwangsfeder truege sonst ihre Energie bei.
+    delete auf.zwaenge;
+    dienstRufen(auf)
+        .then(function (j) {
+            dienstEnergieZeigen(j);
+            eigenschaftenSetzen(j);
+            document.getElementById("abschnittEigenschaften").open = true;
+            dienstGelungen(j);
+            melde(methodenName() + " fertig in " + j.sekunden + " s");
+        })
+        .catch(function (e) { melde(methodenName() + ": " + e.message, true); })
+        .then(function () { dienstBeschaeftigt(false); });
+}
+
+// =====================================================================
+// SCHWINGUNGEN
+// =====================================================================
+// Drei Quellen, eine Gestalt: {freq in cm-1 (negativ = imaginaer), ir oder
+// null, mode: Float64Array(3N), groesste Atomauslenkung 1}. xtb und MOPAC
+// liefern die Moden schon so (der Rechenkern gleicht die Normierung an), das
+// Kraftfeld bildet seine Hesse-Matrix hier im Browser. Die Anzeige kennt nur
+// diese eine Gestalt.
+//
+// Gerechnet wird an der Geometrie, wie sie ist, nicht nach einer
+// Optimierung: wer den Scheitel eines Scans hierher holt, soll dessen
+// imaginaere Schwingung sehen und nicht das Minimum daneben.
+
+var schwingungen = null;      // {quelle, liste, irEinheit, thermo, einheit, hinweise, ruhe}
+var schwingAnim = null;       // {start} solange eine Schwingung abgespielt wird
+var schwingGruppe = new THREE.Group();        // Auslenkungspfeile
+szene.add(schwingGruppe);
+
+// Eine Periode fuer alle Moden. Die echten liegen zwischen 10 und 100 fs -
+// gezeigt wird die Gestalt, nicht das Tempo.
+var SCHWING_PERIODE = 1100;   // ms
+
+// sqrt(kcal/mol / A^2 / u) in Wellenzahlen: sqrt(4.184e26 s^-2) / (2 pi c).
+var WELLENZAHL_JE_WURZEL = 108.59136;
+// h c N_A in kcal/mol je cm-1 - fuer die Nullpunktsenergie 1/2 Summe h nu.
+var KCAL_JE_WELLENZAHL = 2.859144e-3;
+// Die Hesse-Matrix kostet 6N Gradienten und die Diagonalisierung waechst mit
+// (3N)^3. Bei 120 Atomen sind das rund zwei Sekunden, in denen die Seite steht.
+var MAX_ATOME_FREQ_FF = 120;
+
+function schwingungenSetzen(daten) {
+    kurveSetzen(null, null, null);
+    schwingAnhalten();
+    daten.ruhe = Float64Array.from(koordinatenFeld());
+    daten.ids = molekuel.atome.map(function (a) { return a.id; });
+    schwingungen = daten;
+    gewaehlterPunkt = -1;
+    schubladeOeffnen("Schwingungen (" + daten.quelle + ")", false);
+    schwingFelderZeigen();
+    graphZeichnen(); tabelleZeichnen();
+    var info = document.getElementById("schubladeInfo");
+    if (info) info.textContent = "";
+}
+
+function schwingungenVerwerfen() {
+    if (!schwingungen) return;
+    schwingAnhalten();
+    schwingungen = null;
+    gewaehlterPunkt = -1;
+    pfeileZeichnen();
+    schwingFelderZeigen();
+    graphZeichnen(); tabelleZeichnen();
+}
+
+function koordinatenFeld() {
+    var x = [];
+    molekuel.atome.forEach(function (a) { x.push(a.x, a.y, a.z); });
+    return x;
+}
+
+// Gehoeren die Schwingungen noch zu diesem Molekuel an dieser Stelle?
+function schwingungPasst() {
+    var s = schwingungen, at = molekuel.atome;
+    if (!s || at.length !== s.ids.length) return false;
+    for (var i = 0; i < at.length; i++) {
+        if (at[i].id !== s.ids[i]) return false;
+        if (Math.abs(at[i].x - s.ruhe[3*i]) > 1e-9 || Math.abs(at[i].y - s.ruhe[3*i+1]) > 1e-9 ||
+            Math.abs(at[i].z - s.ruhe[3*i+2]) > 1e-9) return false;
+    }
+    return true;
+}
+
+function freqText(f) {
+    return f < 0 ? Math.abs(f).toFixed(1) + " i" : f.toFixed(1);
+}
+
+function schwingAmplitude() {
+    return parseFloat(document.getElementById("schwingAmplitude").value) || 0.35;
+}
+
+// Ruhelage plus faktor * Amplitude * Mode - in A, groesste Atomauslenkung
+// gleich der eingestellten Amplitude.
+function schwingAuslenkung(n, faktor) {
+    var s = schwingungen, m = s.liste[n].mode, A = faktor * schwingAmplitude();
+    var pos = new Float64Array(s.ruhe.length);
+    for (var i = 0; i < pos.length; i++) pos[i] = s.ruhe[i] + A * m[i];
+    return pos;
+}
+
+function modeWaehlen(n) {
+    if (!schwingungen || n < 0 || n >= schwingungen.liste.length) return false;
+    if (!schwingungPasst()) {
+        melde("Die Geometrie hat sich seit der Rechnung geaendert - Frequenzen neu rechnen.", true);
+        return false;
+    }
+    gewaehlterPunkt = n;
+    var s = schwingungen.liste[n];
+    pfeileZeichnen();
+    schwingStarten();
+    document.getElementById("btnAuslenken").style.display = s.freq < 0 ? "" : "none";
+    var info = document.getElementById("schubladeInfo");
+    if (info) info.textContent = "Schwingung " + (n + 1) + ": " + freqText(s.freq) + " cm⁻¹" +
+        (s.ir === null ? "" : ", IR " + s.ir.toFixed(1) + " " + irEinheitText());
+    graphZeichnen();
+    tabelleMarkieren();
+    return true;
+}
+
+function modeWeiter(richtung) {
+    if (!schwingungen) return;
+    var z = schwingungen.liste.length;
+    var n = gewaehlterPunkt < 0 ? (richtung > 0 ? 0 : z - 1) : gewaehlterPunkt + richtung;
+    modeWaehlen((n + z) % z);
+}
+
+function schwingStarten() {
+    schwingAnim = { start: performance.now() };
+    document.getElementById("btnAbspielen").textContent = "Anhalten";
+}
+
+// Anhalten heisst auch: die Netze zurueck an die Atome. Das Molekuel selbst
+// ist nie ausgelenkt worden (siehe netzeSetzen).
+function schwingAnhalten() {
+    if (!schwingAnim) return;
+    schwingAnim = null;
+    positionenAktualisieren();
+    var k = document.getElementById("btnAbspielen");
+    if (k) k.textContent = "Abspielen";
+}
+
+function schwingUmschalten() {
+    if (schwingAnim) { schwingAnhalten(); return; }
+    if (gewaehlterPunkt < 0) { modeWaehlen(0); return; }
+    if (!schwingungPasst()) { modeWaehlen(gewaehlterPunkt); return; }
+    schwingStarten();
+}
+
+// Je Bild: Netze an die ausgelenkte Lage. Hat sich das Molekuel inzwischen
+// bewegt, ohne dass merken() lief, hoert die Animation auf, statt eine
+// fremde Ruhelage vorzufuehren.
+function schwingTakt(jetzt) {
+    if (!schwingAnim || !schwingungen || gewaehlterPunkt < 0) return;
+    if (!schwingungPasst()) { schwingAnhalten(); return; }
+    var phase = Math.sin(2 * Math.PI * (jetzt - schwingAnim.start) / SCHWING_PERIODE);
+    netzeSetzen(schwingAuslenkung(gewaehlterPunkt, phase));
+}
+
+function pfeileZeichnen() {
+    while (schwingGruppe.children.length) schwingGruppe.remove(schwingGruppe.children[0]);
+    var k = document.getElementById("schwingPfeile");
+    if (!k || !k.checked || !schwingungen || gewaehlterPunkt < 0) return;
+    var m = schwingungen.liste[gewaehlterPunkt].mode, r = schwingungen.ruhe;
+    var A = schwingAmplitude();
+    molekuel.atome.forEach(function (a, i) {
+        var d = new THREE.Vector3(m[3*i], m[3*i+1], m[3*i+2]);
+        var l = d.length();
+        if (l < 0.05) return;             // kaum bewegte Atome bekommen keinen Pfeil
+        // Der Pfeil beginnt im Atom und muss aus der Kugel herausragen.
+        var laenge = kugelRadius(ELEMENTE[a.el]) + 1.6 * A * l;
+        schwingGruppe.add(new THREE.ArrowHelper(d.normalize(),
+            new THREE.Vector3(r[3*i], r[3*i+1], r[3*i+2]), laenge, 0x1a1a1a, 0.16, 0.09));
+    });
+}
+
+function irEinheitText() {
+    var e = schwingungen && schwingungen.irEinheit;
+    return e === "km/mol" ? "km/mol" : (e ? e : "");
+}
+
+function schwingFelderZeigen() {
+    var an = !!schwingungen;
+    document.getElementById("schwingFelder").style.display = an ? "flex" : "none";
+    document.getElementById("btnAuslenken").style.display = "none";
+    var traj = document.getElementById("btnTraj");
+    traj.textContent = an ? "Schwingung als XYZ" : "Trajektorie als XYZ";
+    if (an) traj.style.display = "";
+    var hinweis = document.getElementById("graphHinweis");
+    if (!hinweis.dataset.kurve) hinweis.dataset.kurve = hinweis.innerHTML;
+    hinweis.innerHTML = an
+        ? "Auf eine Linie oder Tabellenzeile klicken spielt die Schwingung ab. " +
+          "Mit <kbd>&larr;</kbd> und <kbd>&rarr;</kbd> zur naechsten."
+        : hinweis.dataset.kurve;
+    var p = document.getElementById("schwingInfo");
+    p.style.display = an ? "" : "none";
+    if (!an) { p.innerHTML = ""; return; }
+
+    var s = schwingungen, teile = [];
+    var imag = s.liste.filter(function (x) { return x.freq < 0; }).length;
+    teile.push(s.liste.length + " Schwingungen, " +
+               (imag === 0 ? "keine imaginaere - ein Minimum"
+                : imag === 1 ? "<b>eine imaginaere</b> - ein Sattelpunkt erster Ordnung"
+                : "<b>" + imag + " imaginaere</b> - ein Sattelpunkt hoeherer Ordnung"));
+    var faktor = nachKcal(s.einheit || "kcal/mol");
+    if (s.thermo && typeof s.thermo.nullpunkt === "number")
+        teile.push("Nullpunktsenergie " + (s.thermo.nullpunkt * faktor).toFixed(2) + " kcal/mol");
+    if (s.thermo && typeof s.thermo.g === "number")
+        teile.push("G(298 K) = " + s.thermo.g.toFixed(6) + " " + escHtml(s.einheit || ""));
+    if (s.gradient)
+        teile.push("Gradient " + s.gradient[0].toPrecision(2) + " (Optimierer: &lt; " +
+                   s.gradient[1] + ", " + escHtml(s.gradient[2]) + ")");
+    var html = teile.join(" &middot; ");
+    if (!s.irEinheit)
+        html += "<br>Das Kraftfeld kennt keine Ladungen und damit keine IR-Intensitaeten - " +
+                "alle Linien sind gleich hoch.";
+    else if (s.irEinheit === "relativ")
+        html += "<br>Intensitaeten relativ zur staerksten Bande (MOPAC gibt Uebergangsdipole, keine km/mol).";
+    if (s.mitZwang)
+        html += "<br>Die Zwangsbedingungen bleiben dabei unberuecksichtigt.";
+    (s.hinweise || []).forEach(function (h) {
+        html += '<br><span class="warnung">' + escHtml(h) + "</span>";
+    });
+    p.innerHTML = html;
+}
+
+// --- Kraftfeld: Hesse-Matrix und Normalmoden -------------------------------
+// Zentrale Differenzen des analytischen Gradienten. Das Kraftfeld ist glatt
+// genug, dass 0.005 A Schrittweite den Fehler unter 0.1 cm-1 haelt.
+function ffSchwingungen() {
+    var at = molekuel.atome, n3 = 3 * at.length;
+    var terme = kraftfeldAufbauen(), x = koordinatenFeld();
+    var g = new Array(n3), gp = new Array(n3), gm = new Array(n3), i, j;
+    energieUndGradient(terme, x, g);
+    // Dieselbe Groesse, an der FireLauf aufhoert: die betragsgroesste
+    // kartesische Komponente. Mit einer anderen Norm hiesse eine gerade
+    // konvergierte Geometrie hier womoeglich "nicht stationaer".
+    var gmax = 0;
+    for (i = 0; i < n3; i++) gmax = Math.max(gmax, Math.abs(g[i]));
+
+    var h = 0.005, H = new Float64Array(n3 * n3);
+    for (j = 0; j < n3; j++) {
+        var x0 = x[j];
+        x[j] = x0 + h; energieUndGradient(terme, x, gp);
+        x[j] = x0 - h; energieUndGradient(terme, x, gm);
+        x[j] = x0;
+        for (i = 0; i < n3; i++) H[i*n3 + j] = (gp[i] - gm[i]) / (2 * h);
+    }
+    for (i = 0; i < n3; i++) for (j = i + 1; j < n3; j++) {
+        var mw = 0.5 * (H[i*n3 + j] + H[j*n3 + i]);
+        H[i*n3 + j] = H[j*n3 + i] = mw;
+    }
+    var massen = at.map(function (a) { return ELEMENTE[a.el].masse; });
+    return { liste: schwingungsanalyse(H, x, massen), gmax: gmax };
+}
+
+// Orthonormale Basis der Translationen und Rotationen im massengewichteten
+// Raum. Gestreckte Molekuele haben eine Rotation weniger; Gram-Schmidt
+// laesst sie von selbst fallen.
+function starrkoerperBasis(x, massen) {
+    var n = massen.length, M = 0, c = [0, 0, 0], i, k;
+    for (i = 0; i < n; i++) {
+        M += massen[i];
+        for (k = 0; k < 3; k++) c[k] += massen[i] * x[3*i + k];
+    }
+    for (k = 0; k < 3; k++) c[k] /= M;
+    var roh = [];
+    for (k = 0; k < 3; k++) {
+        var t = new Float64Array(3 * n);
+        for (i = 0; i < n; i++) t[3*i + k] = Math.sqrt(massen[i]);
+        roh.push(t);
+    }
+    for (k = 0; k < 3; k++) {
+        var r = new Float64Array(3 * n);
+        for (i = 0; i < n; i++) {
+            var p = [x[3*i] - c[0], x[3*i+1] - c[1], x[3*i+2] - c[2]];
+            // e_k x p
+            var q = k === 0 ? [0, -p[2], p[1]] : k === 1 ? [p[2], 0, -p[0]] : [-p[1], p[0], 0];
+            var w = Math.sqrt(massen[i]);
+            r[3*i] = w * q[0]; r[3*i+1] = w * q[1]; r[3*i+2] = w * q[2];
+        }
+        roh.push(r);
+    }
+    var basis = [];
+    roh.forEach(function (vek) {
+        basis.forEach(function (b) {
+            var s = 0, i2;
+            for (i2 = 0; i2 < vek.length; i2++) s += vek[i2] * b[i2];
+            for (i2 = 0; i2 < vek.length; i2++) vek[i2] -= s * b[i2];
+        });
+        var l = 0;
+        for (var i3 = 0; i3 < vek.length; i3++) l += vek[i3] * vek[i3];
+        l = Math.sqrt(l);
+        if (l > 1e-6) {
+            for (i3 = 0; i3 < vek.length; i3++) vek[i3] /= l;
+            basis.push(vek);
+        }
+    });
+    return basis;
+}
+
+// Hesse-Matrix (kcal/mol/A^2) -> Schwingungen. Massengewichten, Translation
+// und Rotation herausprojizieren, diagonalisieren, zurueck nach kartesisch.
+// Ohne die Projektion stuenden abseits eines stationaeren Punktes Rotationen
+// mit einigen hundert cm-1 zwischen den echten Schwingungen.
+function schwingungsanalyse(H, x, massen) {
+    var n3 = 3 * massen.length, i, j, k, l;
+    var w = massen.map(Math.sqrt);
+    var A = new Float64Array(n3 * n3);
+    for (i = 0; i < n3; i++) for (j = 0; j < n3; j++)
+        A[i*n3 + j] = H[i*n3 + j] / (w[(i/3)|0] * w[(j/3)|0]);
+
+    // A <- P A P mit P = 1 - B B^T, ausgeschrieben ueber C = A B, D = B^T A B.
+    var B = starrkoerperBasis(x, massen), nb = B.length;
+    var C = B.map(function (b) {
+        var c = new Float64Array(n3);
+        for (i = 0; i < n3; i++) { var s = 0; for (j = 0; j < n3; j++) s += A[i*n3 + j] * b[j]; c[i] = s; }
+        return c;
+    });
+    var D = [];
+    for (k = 0; k < nb; k++) {
+        D.push([]);
+        for (l = 0; l < nb; l++) { var s2 = 0; for (i = 0; i < n3; i++) s2 += B[k][i] * C[l][i]; D[k].push(s2); }
+    }
+    for (i = 0; i < n3; i++) for (j = 0; j < n3; j++) {
+        var korr = 0;
+        for (k = 0; k < nb; k++) {
+            korr += B[k][i] * C[k][j] + C[k][i] * B[k][j];
+            for (l = 0; l < nb; l++) korr -= B[k][i] * D[k][l] * B[l][j];
+        }
+        A[i*n3 + j] -= korr;
+    }
+
+    var e = eigenSym(A, n3);
+    // Die Starrkoerperbewegungen sind die Eigenvektoren mit dem groessten
+    // Anteil in B - nicht die mit dem kleinsten Eigenwert: eine echte, sehr
+    // weiche Schwingung koennte sonst an ihrer Stelle herausfallen.
+    var kand = [];
+    for (k = 0; k < n3; k++) {
+        var anteil = 0;
+        B.forEach(function (b) {
+            var s3 = 0;
+            for (var i4 = 0; i4 < n3; i4++) s3 += b[i4] * e.V[i4*n3 + k];
+            anteil += s3 * s3;
+        });
+        kand.push({ k: k, anteil: anteil, lambda: e.w[k] });
+    }
+    kand.sort(function (a, b) { return b.anteil - a.anteil; });
+    return kand.slice(nb).sort(function (a, b) { return a.lambda - b.lambda; }).map(function (c) {
+        var mode = new Float64Array(n3), gross = 0;
+        for (i = 0; i < n3; i++) mode[i] = e.V[i*n3 + c.k] / w[(i/3)|0];
+        for (i = 0; i < n3; i += 3) gross = Math.max(gross, Math.hypot(mode[i], mode[i+1], mode[i+2]));
+        for (i = 0; i < n3; i++) mode[i] /= gross || 1;
+        return { freq: Math.sign(c.lambda) * Math.sqrt(Math.abs(c.lambda)) * WELLENZAHL_JE_WURZEL,
+                 ir: null, mode: mode };
+    });
+}
+
+// Eigenwerte und -vektoren (Spalten von V) einer symmetrischen Matrix,
+// zyklisches Jacobi-Verfahren. Langsamer als Householder plus QL, aber kurz
+// und ohne Fallstricke; bei 3N = 360 sind es rund zwei Sekunden.
+function eigenSym(A0, n) {
+    var A = Float64Array.from(A0), V = new Float64Array(n * n), p, q, k;
+    for (p = 0; p < n; p++) V[p*n + p] = 1;
+    var gesamt = 0;
+    for (p = 0; p < n * n; p++) gesamt += A[p] * A[p];
+    for (var durchgang = 0; durchgang < 60; durchgang++) {
+        var aus = 0;
+        for (p = 0; p < n; p++) for (q = p + 1; q < n; q++) aus += A[p*n + q] * A[p*n + q];
+        if (aus <= 1e-26 * gesamt || aus === 0) break;
+        for (p = 0; p < n - 1; p++) for (q = p + 1; q < n; q++) {
+            var apq = A[p*n + q];
+            if (apq === 0) continue;
+            var app = A[p*n + p], aqq = A[q*n + q];
+            if (Math.abs(apq) < 1e-15 * (Math.abs(app) + Math.abs(aqq))) { A[p*n + q] = A[q*n + p] = 0; continue; }
+            var th = (aqq - app) / (2 * apq);
+            var t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+            var c = 1 / Math.sqrt(t * t + 1), s = t * c;
+            for (k = 0; k < n; k++) {
+                if (k === p || k === q) continue;
+                var akp = A[k*n + p], akq = A[k*n + q];
+                A[k*n + p] = A[p*n + k] = c * akp - s * akq;
+                A[k*n + q] = A[q*n + k] = s * akp + c * akq;
+            }
+            A[p*n + p] = app - t * apq;
+            A[q*n + q] = aqq + t * apq;
+            A[p*n + q] = A[q*n + p] = 0;
+            for (k = 0; k < n; k++) {
+                var vkp = V[k*n + p], vkq = V[k*n + q];
+                V[k*n + p] = c * vkp - s * vkq;
+                V[k*n + q] = s * vkp + c * vkq;
+            }
+        }
+    }
+    var w = new Float64Array(n);
+    for (p = 0; p < n; p++) w[p] = A[p*n + p];
+    return { w: w, V: V };
+}
+
+function ffFrequenzen() {
+    if (laeuft) optimierungStoppen("Angehalten");
+    if (scanLauf) scanStoppen("Angehalten");
+    var n = molekuel.atome.length;
+    if (n < 2) { melde("Zu wenig Atome.", true); return; }
+    if (n > MAX_ATOME_FREQ_FF) {
+        melde("Frequenzen im Browser hoechstens fuer " + MAX_ATOME_FREQ_FF + " Atome.", true);
+        return;
+    }
+    var t0 = performance.now();
+    var r = ffSchwingungen();
+    var zpe = 0;
+    r.liste.forEach(function (s) { if (s.freq > 0) zpe += 0.5 * s.freq * KCAL_JE_WELLENZAHL; });
+    var hinweise = [];
+    // Dieselbe Schwelle wie der Optimierer, ohne Aufschlag: was er als
+    // konvergiert abgibt, gilt hier als stationaer, und nur das.
+    if (r.gmax >= KRAFT_SCHWELLE)
+        hinweise.push("Die Geometrie ist kein stationaerer Punkt (groesste Kraftkomponente " +
+                      r.gmax.toFixed(3) + " kcal/mol/A, der Optimierer hoert bei " +
+                      KRAFT_SCHWELLE + " auf). Die Frequenzen gelten nur an einem " +
+                      "Minimum oder Sattelpunkt - erst optimieren.");
+    schwingungenSetzen({ quelle: "Kraftfeld", liste: r.liste, irEinheit: null,
+                         thermo: { nullpunkt: zpe }, einheit: "kcal/mol",
+                         gradient: [r.gmax, KRAFT_SCHWELLE, "kcal/mol/A, groesste Komponente"],
+                         hinweise: hinweise, mitZwang: zwaengeUI.length > 0 });
+    melde("Kraftfeld-Frequenzen in " + Math.round(performance.now() - t0) + " ms");
+}
+
+// --- Server ----------------------------------------------------------------
+function dienstSchwingungenVerpacken(j, mitZwang) {
+    var n = molekuel.atome.length;
+    var liste = (j.schwingungen || []).map(function (s) {
+        if (!s.mode || s.mode.length !== n) throw new Error("Die Schwingungen passen nicht zum Molekuel.");
+        var m = new Float64Array(3 * n);
+        s.mode.forEach(function (d, i) { m[3*i] = d[0]; m[3*i+1] = d[1]; m[3*i+2] = d[2]; });
+        return { freq: s.freq, ir: typeof s.ir === "number" ? s.ir : null, mode: m };
+    });
+    if (!liste.length) throw new Error("Die Antwort enthielt keine Schwingungen.");
+    return { quelle: antwortMethode(j) + umgebungText(j.loesungsmittel, j.methode),
+             liste: liste, irEinheit: j.ir_einheit || null, thermo: j.thermo || {},
+             einheit: j.einheit || "Eh", hinweise: j.hinweise || [], mitZwang: !!mitZwang,
+             gradient: j.gradient ? [j.gradient[0], j.gradient[1],
+                                     j.einheit === "Eh" ? "Eh/a0, Norm" : "kcal/mol/A, Norm"] : null };
+}
+
+function dienstFrequenzen() {
+    if (molekuel.atome.length < 2) { melde("Zu wenig Atome.", true); return; }
+    var mitZwang = zwaengeUI.length > 0;
+    dienstBeschaeftigt(true, "Frequenzrechnung");
+    var auf = auftragKopf("freq");
+    delete auf.zwaenge;             // die Hesse-Matrix gehoert zur Geometrie, wie sie ist
+    dienstRufen(auf)
+        .then(function (j) {
+            schwingungenSetzen(dienstSchwingungenVerpacken(j, mitZwang));
+            dienstEnergieZeigen(j);
+            eigenschaftenSetzen(j);
+            dienstGelungen(j);
+            melde(methodenName() + "-Frequenzen fertig in " + j.sekunden + " s");
+        })
+        .catch(function (e) { melde(methodenName() + ": " + e.message, true); })
+        .then(function () { dienstBeschaeftigt(false); });
+}
+
+// --- Spektrum ----------------------------------------------------------------
+// Strichspektrum, wie in der Spektroskopie ueblich mit fallender Wellenzahl
+// nach rechts. Imaginaere Frequenzen stehen rechts der Null, in Rot - sie
+// sind keine Banden, sondern die Richtung, in die es bergab geht.
+function spektrumDaten() {
+    var s = schwingungen;
+    var mitIr = s.liste.some(function (x) { return x.ir !== null; });
+    var gross = Math.max.apply(null, s.liste.map(function (x) { return x.ir || 0; }));
+    return s.liste.map(function (x) {
+        return { x: x.freq, y: mitIr ? (gross > 0 ? (x.ir || 0) / gross : 0) : 1 };
+    });
+}
+
+function spektrumZeichnen(lein) {
+    var breite = lein.clientWidth || 600, hoehe = lein.clientHeight || 240;
+    var dpr = window.devicePixelRatio || 1;
+    lein.width = Math.round(breite * dpr);
+    lein.height = Math.round(hoehe * dpr);
+    var c = lein.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = "#ffffff";
+    c.fillRect(0, 0, breite, hoehe);
+
+    var punkte = spektrumDaten();
+    graphDaten = { punkte: punkte };
+    var fmax = Math.max.apply(null, punkte.map(function (p) { return p.x; }));
+    var fmin = Math.min.apply(null, punkte.map(function (p) { return p.x; }));
+    var x0 = Math.max(4000, Math.ceil(fmax * 1.05 / 500) * 500);     // links
+    var x1 = fmin < 0 ? Math.floor(fmin * 1.15 / 100) * 100 - 100 : 0; // rechts
+    var lx = GRAPH_RAND, rx = breite - 12, oy = 16, uy = hoehe - 30;
+    function px(x) { return lx + (x0 - x) / (x0 - x1) * (rx - lx); }
+    function py(y) { return uy - y * (uy - oy); }
+    graphAbbildung = { px: px, py: py, lx: lx, rx: rx, oy: oy, uy: uy };
+
+    c.strokeStyle = GRAPH_GITTER; c.lineWidth = 1;
+    c.fillStyle = GRAPH_TEXT; c.font = "11px sans-serif";
+    c.textAlign = "center"; c.textBaseline = "top";
+    var schritt = x0 - x1 > 2500 ? 500 : 250;
+    for (var t = Math.ceil(x1 / schritt) * schritt; t <= x0; t += schritt) {
+        var xx = Math.round(px(t)) + 0.5;
+        c.beginPath(); c.moveTo(xx, oy); c.lineTo(xx, uy); c.stroke();
+        c.fillText(t < 0 ? Math.abs(t) + "i" : String(t), px(t), uy + 6);
+    }
+    c.strokeStyle = "#9aa4ad";
+    c.beginPath(); c.moveTo(lx, uy + 0.5); c.lineTo(rx, uy + 0.5); c.stroke();
+    c.fillText("Wellenzahl / cm⁻¹", (lx + rx) / 2, hoehe - 14);
+    c.save();
+    c.translate(11, (oy + uy) / 2); c.rotate(-Math.PI / 2);
+    c.textBaseline = "middle";
+    c.fillText(schwingungen.irEinheit ? "IR-Intensitaet" : "(ohne Intensitaet)", 0, 0);
+    c.restore();
+
+    // Huellkurve: Lorentz-Linien, 20 cm-1 Halbwertsbreite. Nur, wenn es
+    // Intensitaeten gibt - aus lauter gleich hohen Strichen wuerde sonst ein
+    // Spektrum, das niemand gemessen haben kann.
+    if (schwingungen.irEinheit) {
+        var gam = 10, proben = [], gr = 0;
+        for (var k = 0; k <= 600; k++) {
+            var nu = x1 + (x0 - x1) * k / 600, y = 0;
+            punkte.forEach(function (p) {
+                if (p.x > 0) y += p.y * gam * gam / ((nu - p.x) * (nu - p.x) + gam * gam);
+            });
+            proben.push([nu, y]); gr = Math.max(gr, y);
+        }
+        c.strokeStyle = "#b9c9db"; c.lineWidth = 1.5;
+        c.beginPath();
+        proben.forEach(function (pr, k2) {
+            var yy = py(gr ? pr[1] / gr : 0);
+            if (k2 === 0) c.moveTo(px(pr[0]), yy); else c.lineTo(px(pr[0]), yy);
+        });
+        c.stroke();
+    }
+
+    punkte.forEach(function (p, n) {
+        var gewaehlt = n === gewaehlterPunkt;
+        c.strokeStyle = p.x < 0 ? GRAPH_WARN : GRAPH_LINIE;
+        c.lineWidth = gewaehlt ? 4 : 2;
+        // Auch eine Linie ohne Intensitaet bekommt einen Stummel, sonst kann
+        // man sie nicht anklicken - und sie ist ja da.
+        var y = Math.max(p.y, 0.03);
+        c.beginPath(); c.moveTo(px(p.x), uy); c.lineTo(px(p.x), py(y)); c.stroke();
+        if (gewaehlt) {
+            c.beginPath(); c.arc(px(p.x), py(y), 5, 0, 2 * Math.PI);
+            c.fillStyle = c.strokeStyle; c.fill();
+            c.fillStyle = GRAPH_TEXT; c.textBaseline = "bottom";
+            c.textAlign = px(p.x) > (lx + rx) / 2 ? "right" : "left";
+            c.fillText(freqText(p.x), px(p.x) + (px(p.x) > (lx + rx) / 2 ? -8 : 8), py(y) - 2);
+        }
+    });
+}
+
+// Naechste Linie in x - die Striche stehen dicht, und die Hoehe zaehlt beim
+// Treffen nicht: auch eine schwache Bande soll man anklicken koennen.
+function modeBeiPixel(mx) {
+    var g = graphAbbildung;
+    if (!schwingungen || !g || !graphDaten) return -1;
+    var best = -1, bestD = Infinity;
+    graphDaten.punkte.forEach(function (p, n) {
+        var d = Math.abs(g.px(p.x) - mx);
+        if (d < bestD) { bestD = d; best = n; }
+    });
+    return bestD < 12 ? best : -1;
+}
+
+function schwingungAlsXyz(n) {
+    var s = schwingungen, l = s.liste[n], bilder = [], BILDER = 20;
+    for (var k = 0; k < BILDER; k++) {
+        var pos = schwingAuslenkung(n, Math.sin(2 * Math.PI * k / BILDER));
+        var z = [String(molekuel.atome.length),
+                 "Schwingung " + (n + 1) + "  " + freqText(l.freq) + " cm-1  (" + s.quelle +
+                 ")  Bild " + (k + 1) + "/" + BILDER];
+        molekuel.atome.forEach(function (a, i) {
+            z.push(ELEMENTE[a.el].symbol.padEnd(3) + f(pos[3*i], 12, 6) +
+                   f(pos[3*i+1], 12, 6) + f(pos[3*i+2], 12, 6));
+        });
+        bilder.push(z.join("\n") + "\n");
+    }
+    return bilder.join("");
+}
+
+function schwingungenAlsCsv() {
+    var s = schwingungen;
+    var z = ["# Schwingungen, " + s.quelle,
+             "nr;wellenzahl_cm-1;imaginaer;ir_" + (s.irEinheit || "keine").replace("/", "_pro_")];
+    s.liste.forEach(function (x, n) {
+        z.push([n + 1, Math.abs(x.freq).toFixed(2), x.freq < 0 ? "ja" : "nein",
+                x.ir === null ? "" : x.ir.toFixed(4)].join(";"));
+    });
+    return z.join("\n") + "\n";
+}
+
+// Einen Sattelpunkt verlassen: ein Stueck entlang der imaginaeren Mode, dann
+// optimieren. Das ist der eine Handgriff, der zeigt, was "imaginaer" heisst.
+function entlangAuslenken() {
+    if (!schwingungen || gewaehlterPunkt < 0 || !schwingungPasst()) return;
+    var pos = schwingAuslenkung(gewaehlterPunkt, 1);
+    var f0 = schwingungen.liste[gewaehlterPunkt].freq;
+    merken();                         // verwirft auch die Schwingungen
+    molekuel.atome.forEach(function (a, i) {
+        a.x = pos[3*i]; a.y = pos[3*i+1]; a.z = pos[3*i+2];
+    });
+    positionenAktualisieren(); messwertAktualisieren(); statusAktualisieren();
+    melde("Um " + schwingAmplitude().toFixed(2) + " A entlang " + freqText(f0) +
+          " cm-1 ausgelenkt - jetzt optimieren.");
 }
 
 // =====================================================================
@@ -3998,6 +4982,8 @@ var fadenkreuz = -1;           // Punkt unter dem Zeiger, -1 = keiner
 // mit Geometrien, die zum aktuellen Molekuel nicht mehr passen muessen.
 // Deshalb nur noch hierueber, und die Quelle wird ausdruecklich benannt.
 function kurveSetzen(scan, verlauf, bilder) {
+    // Die Schublade zeigt eines: eine Kurve oder ein Spektrum.
+    if (scan || verlauf) schwingungenVerwerfen();
     letzterScan    = scan    || null;
     letzterVerlauf = verlauf || null;
     letzteBilder   = bilder  || null;
@@ -4041,7 +5027,7 @@ function graphDatenBauen() {
                 return { x: p.schritt, y: p.E, ok: true };
             }),
             xText: "Optimierungsschritt",
-            yText: "E / (kcal/mol)",
+            yText: letzterVerlauf.yText || "E / (kcal/mol)",
             marker: letzterVerlauf.length <= 60
         };
     }
@@ -4150,6 +5136,7 @@ function abspielenStoppen() {
 }
 
 function abspielenUmschalten() {
+    if (schwingungen) { schwingUmschalten(); return; }
     if (abspielUhr) { abspielenStoppen(); return; }
     var q = punkteQuelle();
     if (!q) { melde("Noch nichts aufgezeichnet.", true); return; }
@@ -4181,6 +5168,7 @@ function punktBeiPixel(mx, my) {
 function graphZeichnen() {
     var lein = document.getElementById("graph");
     if (!lein) return;
+    if (schwingungen && !(scanLauf && scanLauf.punkte.length)) { spektrumZeichnen(lein); return; }
     var d = (scanLauf && scanLauf.punkte.length)
         ? scanDaten(scanLauf, scanLauf.n)
         : graphDatenBauen();
@@ -4327,10 +5315,21 @@ function tabelleZeichnen() {
         // Auch Optimierungslaeufe bekommen eine Tabelle, damit sich beide
         // Graphen gleich verhalten.
         h = "<table><thead><tr><th>Schritt</th><th>E / (kcal/mol)</th>" +
-            "<th>|F|max</th></tr></thead><tbody>";
+            "<th>" + escHtml(letzterVerlauf.kraftName || "|F|max") + "</th></tr></thead><tbody>";
         letzterVerlauf.forEach(function (p, n) {
             h += '<tr data-nr="' + n + '"><td>' + p.schritt + "</td><td>" +
-                 p.E.toFixed(4) + "</td><td>" + p.maxKraft.toFixed(4) + "</td></tr>";
+                 p.E.toFixed(4) + "</td><td>" + (isNaN(p.maxKraft) ? "-" : p.maxKraft.toFixed(4)) +
+                 "</td></tr>";
+        });
+        h += "</tbody></table>";
+    } else if (schwingungen) {
+        h = "<table><thead><tr><th>Nr.</th><th>Wellenzahl / cm<sup>-1</sup></th><th>IR" +
+            (schwingungen.irEinheit ? " / " + escHtml(irEinheitText()) : "") +
+            "</th></tr></thead><tbody>";
+        schwingungen.liste.forEach(function (x, n) {
+            h += '<tr data-nr="' + n + '"><td>' + (n + 1) + "</td><td" +
+                 (x.freq < 0 ? ' class="imag"' : "") + ">" + freqText(x.freq) + "</td><td>" +
+                 (x.ir === null ? "-" : x.ir.toFixed(2)) + "</td></tr>";
         });
         h += "</tbody></table>";
     }
@@ -4428,6 +5427,16 @@ an("btnOpt", "click", function () {
     if (dienstAktiv()) { if (!rechner.laeuft) dienstOptimieren(); return; }
     if (laeuft) optimierungStoppen("Angehalten"); else optimierungStarten();
 });
+an("btnFreq", "click", function () {
+    if (dienstAktiv()) { if (!rechner.laeuft) dienstFrequenzen(); return; }
+    ffFrequenzen();
+});
+an("btnEinzelpunkt", "click", function () { if (!rechner.laeuft) dienstEinzelpunkt(); });
+an("btnAuslenken", "click", entlangAuslenken);
+an("schwingPfeile", "change", pfeileZeichnen);
+an("schwingAmplitude", "input", pfeileZeichnen);
+an("eigLadungen", "change", function () { etikettenZeichnen(); });
+an("eigDipol", "change", dipolPfeilZeichnen);
 an("btnHzu", "click", function () {
     merken();
     var n = wasserstoffAbsaettigen();
@@ -4466,19 +5475,6 @@ an("btnXyz", "click", function () {
     herunterladen(basisName() + ".xyz",
         xyzSchreiben("erzeugt vom Molekuelbaukasten"));
 });
-an("btnTm",  "click", function () {
-    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
-    herunterladen("coord", alsTurbomole());
-});
-an("btnMad", "click", function () {
-    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
-    herunterladen(basisName() + ".in", alsMadness());
-});
-an("btnPsi", "click", function () {
-    if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
-    herunterladen(basisName() + ".psi4.in", alsPsi4());
-});
-
 // --- Messen, Zwaenge, Scan ---
 an("btnMessSetzen", "click", function () {
     var w = parseFloat(document.getElementById("messWert").value);
@@ -4506,6 +5502,7 @@ an("scanWelche", "change", function () {
     document.getElementById("scanVon").dataset.gesetzt = "";
     scanFelderFuellen();
 });
+an("scanGruppe", "change", scanGruppeZeigen);
 ["scanVon", "scanBis"].forEach(function (id) {
     an(id, "input", function () { document.getElementById("scanVon").dataset.gesetzt = "1"; });
 });
@@ -4518,7 +5515,7 @@ an("btnScan", "click", function () {
 // --- Ausgaben aus der Schublade ---
 an("btnGraphPng", "click", function () {
     var lein = document.getElementById("graph");
-    var name = (letzterScan ? "scan" : "energieverlauf") + ".png";
+    var name = (schwingungen ? "spektrum" : letzterScan ? "scan" : "energieverlauf") + ".png";
     if (lein.toBlob) {
         lein.toBlob(function (blob) {
             if (!blob) { melde("PNG konnte nicht erzeugt werden.", true); return; }
@@ -4535,11 +5532,12 @@ an("btnGraphPng", "click", function () {
 });
 
 an("btnCsv", "click", function () {
+    if (schwingungen) { herunterladen("schwingungen.csv", schwingungenAlsCsv()); return; }
     if (letzterScan) { herunterladen("scan.csv", letzterScan.alsCsv()); return; }
     if (letzterVerlauf && letzterVerlauf.length) {
-        var z = ["schritt;E_kcal_pro_mol;maxKraft"];
+        var z = ["schritt;E_kcal_pro_mol;" + (letzterVerlauf.kraftName ? "gradientennorm" : "maxKraft")];
         letzterVerlauf.forEach(function (p) {
-            z.push(p.schritt + ";" + p.E.toFixed(6) + ";" + p.maxKraft.toFixed(6));
+            z.push(p.schritt + ";" + p.E.toFixed(6) + ";" + (isNaN(p.maxKraft) ? "" : p.maxKraft.toFixed(6)));
         });
         herunterladen("energieverlauf.csv", z.join("\n") + "\n");
         return;
@@ -4548,6 +5546,12 @@ an("btnCsv", "click", function () {
 });
 
 an("btnTraj", "click", function () {
+    if (schwingungen) {
+        if (gewaehlterPunkt < 0) { melde("Erst eine Schwingung waehlen.", true); return; }
+        herunterladen("schwingung_" + (gewaehlterPunkt + 1) + ".xyz",
+                      schwingungAlsXyz(gewaehlterPunkt));
+        return;
+    }
     if (!letzterScan) { melde("Erst einen Scan fahren.", true); return; }
     herunterladen("scan_trajektorie.xyz", letzterScan.alsTrajektorie());
 });
@@ -4562,7 +5566,7 @@ an("rechnerArt", "change", function () {
     rechner.art = document.getElementById("rechnerArt").value;
     document.getElementById("dienstFelder").style.display = dienstAktiv() ? "block" : "none";
     document.getElementById("pm6Felder").style.display =
-        rechner.art === "pm6" ? "flex" : "none";
+        rechner.art === "pm6" ? "block" : "none";
     document.getElementById("btnOpt").textContent =
         dienstAktiv() ? ("Mit " + METHODEN[rechner.art].kurz + " optimieren")
                       : "Optimieren";
@@ -4597,11 +5601,17 @@ an("btnAbspielen", "click", abspielenUmschalten);
 
 an("graph", "click", function (ev) {
     var r = ev.target.getBoundingClientRect();
+    if (schwingungen) {
+        var m = modeBeiPixel(ev.clientX - r.left);
+        if (m >= 0) modeWaehlen(m);
+        return;
+    }
     var n = punktBeiPixel(ev.clientX - r.left, ev.clientY - r.top);
     if (n >= 0) { abspielenStoppen(); punktZeigen(n); }
 });
 
 an("graph", "mousemove", function (ev) {
+    if (schwingungen) return;
     var r = ev.target.getBoundingClientRect();
     var n = punktBeiPixel(ev.clientX - r.left, ev.clientY - r.top);
     if (n !== fadenkreuz) { fadenkreuz = n; graphZeichnen(); }
@@ -4615,6 +5625,7 @@ an("graph", "mouseleave", function () {
 an("tabelle", "click", function (ev) {
     var tr = ev.target.closest ? ev.target.closest("tr[data-nr]") : null;
     if (!tr) return;
+    if (schwingungen) { modeWaehlen(parseInt(tr.dataset.nr, 10)); return; }
     abspielenStoppen();
     punktZeigen(parseInt(tr.dataset.nr, 10));
 });
@@ -4671,6 +5682,11 @@ window.addEventListener("keydown", function (ev) {
             punktWeiter(ev.key === "ArrowRight" ? 1 : -1);
             return;
         }
+        if (schwingungen) {
+            ev.preventDefault();
+            modeWeiter(ev.key === "ArrowRight" ? 1 : -1);
+            return;
+        }
     }
     if (ev.key >= "1" && ev.key <= "4") {
         var k = { "1": "wkzZeichnen", "2": "wkzLoeschen",
@@ -4701,10 +5717,31 @@ function bild() {
     requestAnimationFrame(bild);
     optimierungsTakt();
     scanTakt();
+    schwingTakt(performance.now());
     renderer.render(szene, kamera);
     // Die Etiketten haengen an projizierten Weltpunkten, muessen der Kamera
     // also jedes Bild folgen. Nur wenn ueberhaupt welche da sind.
-    if (werkzeug === "messen" && auswahl.atome.length) etikettenZeichnen();
+    if ((werkzeug === "messen" && auswahl.atome.length) || ladungenSichtbar()) etikettenZeichnen();
+}
+
+// Beim Neuladen stellt der Browser Formularfelder wieder her - die Auswahl
+// zeigte dann "PM6", waehrend die Seite selbst beim Kraftfeld stand, denn ein
+// wiederhergestelltes Feld loest kein change aus. autocomplete="off" haelt
+// die meisten Browser davon ab; verlassen wird sich darauf nicht: beim Start
+// wird der Rechner ausdruecklich auf das Kraftfeld gestellt, ohne
+// Loesungsmittel und ohne UHF-Singulett, und die Seite liest den Zustand aus
+// den Feldern, statt ihn nebenher zu fuehren. Adresse und Passwort werden
+// dagegen uebernommen, falls der Browser sie eingetragen hat.
+function rechnerZuruecksetzen() {
+    var aus = document.getElementById("rechnerArt");
+    aus.value = "kraftfeld";
+    document.getElementById("rechnerLoesung").value = "";
+    document.getElementById("pm6Uhf").checked = false;
+    rechner.bereit = false;
+    rechner.passwort = document.getElementById("dienstPasswort").value;
+    var url = document.getElementById("dienstUrl").value.trim();
+    if (url) rechner.url = url;
+    aus.dispatchEvent(new Event("change"));
 }
 
 // Der Dienst liegt neben der Seite. Unter file:// gibt es keinen - dann bleibt
@@ -4715,6 +5752,16 @@ if (location.protocol === "http:" || location.protocol === "https:") {
     document.getElementById("dienstUrl").value = "xtb.cgi";
 }
 
+LOESUNGSMITTEL.forEach(function (l) {
+    var o = document.createElement("option");
+    o.value = l[0]; o.textContent = l[1];
+    document.getElementById("rechnerLoesung").appendChild(o);
+});
+rechnerZuruecksetzen();
+// Manche Browser stellen die Felder erst nach dem Laden wieder her. pageshow
+// kommt danach. Kommt die Seite aus dem Zurueck-Speicher (persisted), ist auch
+// der Skriptzustand mitgekommen, und beides passt schon zusammen.
+window.addEventListener("pageshow", function (ev) { if (!ev.persisted) rechnerZuruecksetzen(); });
 pseAufbauen();
 zwangListeZeichnen();
 elementWaehlen(6);
@@ -4758,8 +5805,35 @@ window.molbau = {
         return letzterScan;
     },
     _zwaenge: function () { return zwaengeUI; },
+    // Schwingungen ohne Knopf und ohne Server - fuer die Pruefungen.
+    frequenzen: function () { ffFrequenzen(); return schwingungen; },
+    _schwingungen: function () { return schwingungen; },
+    _modeWaehlen: modeWaehlen,
+    _schwingAnhalten: schwingAnhalten,
+    _schwingTakt: schwingTakt,
+    _netzLage: function (i) {
+        var an = atomNetze[i];
+        return an ? { x: an.mesh.position.x, y: an.mesh.position.y, z: an.mesh.position.z } : null;
+    },
+    _schwingungAlsXyz: schwingungAlsXyz,
+    _entlangAuslenken: entlangAuslenken,
+    _dienstSchwingungen: function (j) {
+        schwingungenSetzen(dienstSchwingungenVerpacken(j, false));
+        return schwingungen;
+    },
+    _eigenschaftenSetzen: function (j) { eigenschaftenSetzen(j); return eigenschaften; },
+    _eigenschaften: function () { return eigenschaften; },
+    _merken: merken,
+    _masse: function (z) { return ELEMENTE[z].masse; },
     _auftragKopf: auftragKopf,
     _methodenListeAuffrischen: methodenListeAuffrischen,
+    _rechnerZuruecksetzen: rechnerZuruecksetzen,
+    _dienstVerlauf: function (j) {
+        var v = dienstVerlaufVerpacken(j);
+        kurveSetzen(null, v ? v.verlauf : null, v ? v.bilder : null);
+        graphZeichnen(); tabelleZeichnen();
+        return v;
+    },
     _rechner: function () { return rechner; },
     // Wie viele Punkte die Kurve gerade anbietet - also das, woran
     // punktZeigen(), die Pfeiltasten und der Tabellenklick sich halten.
@@ -4786,13 +5860,14 @@ window.molbau = {
         return p ? { x: graphAbbildung.px(p.x), y: graphAbbildung.py(p.y) } : null;
     },
     // Scan ohne Warten auf den Zeichentakt - fuer die Pruefungen.
-    scan: function (bedingungen, nr, start, ende, punkte, schwelle) {
+    _partnerDieder: partnerDieder,
+    scan: function (bedingungen, nr, start, ende, punkte, schwelle, mit) {
         // Wie ein Knopfdruck: erst anhalten, was gerade laeuft - sonst
         // veroeffentlicht dessen Ende spaeter seinen Verlauf und ueberschreibt
         // den hier erzeugten.
         if (laeuft) optimierungStoppen("Angehalten");
         if (scanLauf) scanStoppen("Angehalten");
-        var sc = new Scan(bedingungen, nr, start, ende, punkte, schwelle);
+        var sc = new Scan(bedingungen, nr, start, ende, punkte, schwelle, mit);
         var wache = 0;
         while (!sc.einSchritt() && ++wache < 5000000) { /* laeuft */ }
         kurveSetzen(sc, null, null);
