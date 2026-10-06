@@ -1329,6 +1329,35 @@ block("Rechendienst-Anbindung", function () {
 // haengt alles, was auch fuer xtb und PM6 gilt: die Zahl der Moden, die
 // Trennung von Translation und Rotation, das Vorzeichen am Sattelpunkt, und
 // dass eine abgespielte Schwingung das Molekuel nicht veraendert.
+// Elementsymbole im Bild: ein Knoten je Atom, mit dem Schalter weg, und sie
+// folgen den Netzen - also auch einer Schwingung, die die Atome nicht anfasst.
+block("Elementsymbole", function () {
+    var schalter = document.getElementById("symbole");
+    function sichtbare() {
+        return Array.prototype.filter.call(document.querySelectorAll("#symbolEbene .sym"),
+            function (d) { return d.style.display !== "none"; });
+    }
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    schalter.checked = true;
+    M._symboleZeichnen();
+    var s = sichtbare();
+    pruef("ein Symbol je Atom, voreingestellt an",
+          s.length === 3 && s.map(function (d) { return d.textContent; }).sort().join() === "H,H,O",
+          s.map(function (d) { return d.textContent; }).join(" "));
+    M.laden("5\n\nC 0 0 0\nH 0.63 0.63 0.63\nH -0.63 -0.63 0.63\nH -0.63 0.63 -0.63\nH 0.63 -0.63 -0.63\n");
+    M._symboleZeichnen();
+    s = sichtbare();
+    pruef("nach dem Laden stimmen Zahl und Text",
+          s.length === 5 && s.filter(function (d) { return d.textContent === "C"; }).length === 1,
+          s.length + " sichtbar");
+    schalter.checked = false;
+    M._symboleZeichnen();
+    pruef("ausgeschaltet ist keines zu sehen", sichtbare().length === 0);
+    schalter.checked = true;
+    M._symboleZeichnen();
+    pruef("wieder eingeschaltet alle fuenf", sichtbare().length === 5);
+});
+
 block("Schwingungen", function () {
     pruef("Atommassen fuer alle 118 Elemente",
           Math.abs(M._masse(1) - 1.008) < 1e-9 && M._masse(118) === 294 &&

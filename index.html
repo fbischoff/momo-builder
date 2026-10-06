@@ -176,6 +176,19 @@ details.block > summary:hover { color: #2c6fb5; }
 
 /* ---- Messetiketten ueber der Leinwand ---- */
 #etiketten { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* Elementsymbole: eine eigene Ebene unter den Messetiketten. Kein Hintergrund,
+   sondern ein heller Saum - lesbar auf jeder Kugelfarbe, ohne die Kugel
+   zuzudecken. */
+#ansichtSchalter {
+    position: absolute; left: 8px; top: 8px; z-index: 2; font-size: 12px;
+    background: rgba(255,255,255,.8); border-radius: 4px; padding: 2px 6px;
+}
+#symbolEbene { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#symbolEbene .sym {
+    position: absolute; left: 0; top: 0; font-size: 12px; font-weight: 700;
+    color: #1a1a1a; white-space: nowrap; will-change: transform;
+    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff;
+}
 #etiketten .etikett {
     position: absolute; transform: translate(-50%, -50%);
     background: rgba(255,255,255,.92); border: 1px solid #b9c2c9;
@@ -194,7 +207,7 @@ details.block > summary:hover { color: #2c6fb5; }
 #eigTabelle td { padding: 2px 0; }
 #eigTabelle td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 #etiketten .ladung {
-    position: absolute; transform: translate(-50%, -50%);
+    position: absolute; transform: translate(-50%, 7px);   /* unter dem Symbol */
     font-size: 11px; font-weight: 600; padding: 0 3px; border-radius: 3px;
     background: rgba(255,255,255,.85); white-space: nowrap;
 }
@@ -318,7 +331,12 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
 
     <div id="mitte">
         <div id="ansicht">
+            <div id="symbolEbene"></div>
             <div id="etiketten"></div>
+            <!-- In der Ansicht, nicht in der Werkzeugleiste: die bricht sonst
+                 schon bei 1300 px um, und es ist eine Einstellung der Ansicht. -->
+            <label id="ansichtSchalter" class="schalter" title="Elementsymbol an jedem Atom">
+                <input type="checkbox" id="symbole" checked> Symbole</label>
             <div id="leerhinweis">
                 Element oben im Knopf <b>Element</b> waehlen,<br>
                 dann <b>in die Flaeche klicken</b> - das setzt ein Atom.<br>
@@ -3184,6 +3202,57 @@ function aufSchirm(p) {
              sichtbar: vek.z < 1 };
 }
 
+// Elementsymbole an allen Atomen. Anders als die Messetiketten wird hier
+// nicht jedes Bild neu gebaut: bei 200 Atomen waeren das 200 neue Knoten je
+// Bild. Ein Vorrat an Knoten wird nur verschoben, und der Text nur gesetzt,
+// wenn er sich aendert. Die Lage kommt vom Netz, nicht vom Atom - so folgen
+// die Symbole auch der Schwingung und dem Blaettern durch eine Kurve, die
+// beide nur die Netze bewegen.
+var symbolEbene = document.getElementById("symbolEbene");
+var symbolVorrat = [];
+var tmpSym = new THREE.Vector3();
+
+function symboleSichtbar() {
+    var k = document.getElementById("symbole");
+    return !!(k && k.checked);
+}
+
+function symboleZeichnen() {
+    var n = symboleSichtbar() ? atomNetze.length : 0;
+    while (symbolVorrat.length < n) {
+        var neu = document.createElement("div");
+        neu.className = "sym";
+        symbolEbene.appendChild(neu);
+        symbolVorrat.push(neu);
+    }
+    var r, b;
+    if (n) {
+        kameraMatrizenFrisch();
+        r = renderer.domElement.getBoundingClientRect();
+        b = ansicht.getBoundingClientRect();
+    }
+    for (var i = 0; i < symbolVorrat.length; i++) {
+        var d = symbolVorrat[i];
+        var an = i < n ? atomNetze[i] : null;
+        var a = an ? atomNachId(an.id) : null;
+        if (a) {
+            tmpSym.copy(an.mesh.position).project(kamera);
+            if (tmpSym.z >= 1) a = null;
+        }
+        if (!a) {
+            if (d.style.display !== "none") d.style.display = "none";
+            continue;
+        }
+        if (d.style.display === "none") d.style.display = "";
+        var text = ELEMENTE[a.el].symbol;
+        if (d.textContent !== text) d.textContent = text;
+        var x = (tmpSym.x + 1) / 2 * r.width + (r.left - b.left);
+        var y = (1 - tmpSym.y) / 2 * r.height + (r.top - b.top);
+        d.style.transform = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) +
+                            "px) translate(-50%,-50%)";
+    }
+}
+
 function etikettenZeichnen() {
     etikettenEbene.innerHTML = "";
     ladungenZeichnen();
@@ -5721,6 +5790,7 @@ function bild() {
     scanTakt();
     schwingTakt(performance.now());
     renderer.render(szene, kamera);
+    symboleZeichnen();
     // Die Etiketten haengen an projizierten Weltpunkten, muessen der Kamera
     // also jedes Bild folgen. Nur wenn ueberhaupt welche da sind.
     if ((werkzeug === "messen" && auswahl.atome.length) || ladungenSichtbar()) etikettenZeichnen();
@@ -5835,6 +5905,7 @@ window.molbau = {
     _auftragKopf: auftragKopf,
     _methodenListeAuffrischen: methodenListeAuffrischen,
     _rechnerZuruecksetzen: rechnerZuruecksetzen,
+    _symboleZeichnen: symboleZeichnen,
     _dienstVerlauf: function (j) {
         var v = dienstVerlaufVerpacken(j);
         kurveSetzen(null, v ? v.verlauf : null, v ? v.bilder : null);
