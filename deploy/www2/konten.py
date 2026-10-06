@@ -27,8 +27,9 @@ sonst koennte jeder, der eine Adresse kennt, deren Passwort mit einer
 Anforderung ungueltig machen.
 
 Anmeldung: ein Zeichen (Token) mit Ablaufzeit und HMAC, 12 Stunden gueltig.
-Kein Sitzungsspeicher auf dem Server; die Seite schickt es als
-X-Molbau-Token mit.
+Kein Sitzungsspeicher auf dem Server. Das CGI legt es in ein Cookie
+(HttpOnly, SameSite=Strict): die Seite selbst kommt nur mit gueltigem
+Cookie heraus (seite.cgi), und JavaScript kann es nicht lesen.
 
 Ohne Netz und ohne Mailer pruefbar: test/konten_pruefen.py setzt einen
 eigenen Ordner und einen Mailer, der nur mitschreibt.
@@ -406,7 +407,7 @@ class Konten:
     # --- Eine Anfrage beantworten ----------------------------------------------
     # Ohne Anmeldung: Auskunft, Passwort anfordern, Anmelden.
     # Mit Token: alles, was den eigenen Ordner betrifft.
-    OFFEN = ("konten_auskunft", "passwort_anfordern", "anmelden")
+    OFFEN = ("konten_auskunft", "passwort_anfordern", "anmelden", "abmelden")
     ORDNER = ("ablegen", "liste", "holen", "loeschen", "alle_zip")
     AKTIONEN = OFFEN + ORDNER
 
@@ -414,7 +415,13 @@ class Konten:
         """dict (als JSON zu senden) oder (Bytes, Typ, Dateiname)."""
         aktion = auftrag.get("aktion")
         if aktion == "konten_auskunft":
-            return {"ok": True, "konten": True}
+            return {"ok": True, "konten": True, "angemeldet": bool(self.token_pruefen(token))}
+        if aktion == "abmelden":
+            # Das Token selbst bleibt bis zu seinem Ablauf gueltig - es gibt
+            # keinen Sitzungsspeicher, in dem es sich streichen liesse. Das
+            # CGI loescht das Cookie; mehr braucht es nicht, weil das Token
+            # nie anders als im Cookie die Seite verlaesst.
+            return {"ok": True, "abgemeldet": True}
         if aktion == "passwort_anfordern":
             return self.passwort_anfordern(auftrag.get("adresse"), seite)
         if aktion == "anmelden":

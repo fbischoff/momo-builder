@@ -42,7 +42,7 @@ Preis: bei falscher Anmeldung startet das CGI immerhin kurz. Es bricht aber ab,
 bevor es irgendetwas anfasst - kein xtb, keine Datei, kein Unterprozess.
 """
 
-import base64, hashlib, hmac, importlib.util, json, os, pwd, subprocess, sys
+import base64, hashlib, hmac, http.cookies, importlib.util, json, os, pwd, subprocess, sys
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 
@@ -173,8 +173,35 @@ def seite_url():
     return ("https://%s%s" % (host, weg)) if host else ""
 
 
+COOKIE = "molbau_token"
+
+
 def mitgeschicktes_token():
+    """Aus dem Cookie - so kommt es von der Seite. Der Kopf X-Molbau-Token
+    bleibt fuer Skripte und Pruefungen, die kein Cookie fuehren."""
+    roh = os.environ.get("HTTP_COOKIE", "")
+    if roh:
+        try:
+            c = http.cookies.SimpleCookie()
+            c.load(roh)
+            if COOKIE in c and c[COOKIE].value:
+                return c[COOKIE].value
+        except http.cookies.CookieError:
+            pass
     return os.environ.get("HTTP_X_MOLBAU_TOKEN") or None
+
+
+def cookie_kopf(wert, sekunden):
+    """Set-Cookie fuer das Token. HttpOnly: kein JavaScript kommt heran, auch
+    keines, das jemand einschleust. SameSite=Strict: eine fremde Seite kann
+    keinen Auftrag mit diesem Cookie absetzen. Path: nur dieses Verzeichnis,
+    nicht die anderen Anwendungen im selben Konto."""
+    weg = os.path.dirname(os.environ.get("SCRIPT_NAME", "")).rstrip("/") + "/"
+    teile = ["%s=%s" % (COOKIE, wert), "Path=%s" % weg, "Max-Age=%d" % sekunden,
+             "HttpOnly", "SameSite=Strict"]
+    if os.environ.get("HTTPS", "").lower() in ("on", "1"):
+        teile.append("Secure")
+    return ("Set-Cookie", "; ".join(teile))
 
 
 def roh_antworten(daten, typ, name):
@@ -206,8 +233,15 @@ def konto_beantworten(auftrag):
         return
     if isinstance(r, tuple):
         roh_antworten(*r)
-    else:
-        antworten(r)
+        return
+    kopf = []
+    if auftrag.get("aktion") == "anmelden" and r.get("token"):
+        # Das Token geht nur ins Cookie, nicht in den Rumpf: was JavaScript
+        # nie sieht, kann auch kein eingeschleustes Skript weitergeben.
+        kopf.append(cookie_kopf(r.pop("token"), int(r.get("gueltig") or 0)))
+    elif auftrag.get("aktion") == "abmelden":
+        kopf.append(cookie_kopf("", 0))
+    antworten(r, kopf=kopf)
 
 
 def token_gilt():
@@ -218,9 +252,11 @@ def token_gilt():
     return bool(K and K.token_pruefen(t))
 
 
-def antworten(obj, status="200 OK"):
+def antworten(obj, status="200 OK", kopf=()):
     text = json.dumps(obj)
     sys.stdout.write("Status: %s\r\n" % status)
+    for name, wert in kopf:
+        sys.stdout.write("%s: %s\r\n" % (name, wert))
     sys.stdout.write("Content-Type: application/json; charset=utf-8\r\n")
     sys.stdout.write("Cache-Control: no-store\r\n")
     sys.stdout.write("Content-Length: %d\r\n" % len(text.encode("utf-8")))

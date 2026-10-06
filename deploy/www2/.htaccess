@@ -1,6 +1,8 @@
-# Der Molekuelbaukasten ist reines HTML/JavaScript - kein CGI, kein PHP, kein
-# Prozess. Apache liefert hier nur Dateien aus.
-DirectoryIndex index.html
+# Zugang nur mit Anmeldung: nicht Apache liefert index.html aus, sondern
+# seite.cgi - mit gueltigem Cookie die Seite, sonst anmelden.html. Der direkte
+# Abruf von index.html ist gesperrt (weiter unten); sonst laege die Seite am
+# Anmelden vorbei zum Herunterladen da. deploy.sh misst beides nach.
+DirectoryIndex seite.cgi
 Options -Indexes
 
 # three.min.js ist 600 kB. Ohne Kompression laedt die Seite im WLAN des
@@ -25,6 +27,17 @@ Options -Indexes
 # gibt es kein cgiwrap.
 Options +ExecCGI
 AddHandler cgi-script .cgi
+
+# Die Seite selbst nur ueber die Pforte (seite.cgi), nie direkt.
+<Files "index.html">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</Files>
 
 # rechen_kern.py ist ein Modul, kein Webinhalt. Ohne diese Sperre liefert
 # Apache den Quelltext des Rechenkerns als Klartext aus - kein Geheimnis, aber

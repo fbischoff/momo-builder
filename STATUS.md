@@ -37,9 +37,10 @@ Und als Modellierwerkzeug:
 - **Bindungen nach Abstand**: bis 1.5 r0 durchgezogen, bis 2 r0 gestrichelt,
   darueber nicht gezeigt (r0 = UFF-Gleichgewichtsabstand). Nur die
   Darstellung - die Bindung bleibt in der Topologie und im Kraftfeld.
-- **Anmeldung und eigener Ordner** (nur auf www2): Adresse @hu-berlin.de,
-  Passwort per Mail, die Exporte landen im eigenen Ordner, "Meine Dateien"
-  holt sie wieder. Gespeichert wird nur ein HMAC der Adresse; die Dateien
+- **Zugang nur mit Anmeldung** (auf www2): Adresse @hu-berlin.de, Passwort
+  per Mail. `seite.cgi` liefert die Seite nur mit gueltigem Cookie aus,
+  sonst die Anmeldeseite. Angemeldet landen die Exporte im eigenen Ordner,
+  "Meine Dateien" holt sie wieder. Gespeichert wird nur ein HMAC der Adresse; die Dateien
   liegen unverschluesselt. Einzelheiten und Grenzen in
   `deploy/www2/README.md`, "Anmeldung und eigener Ordner".
 - **dE/dq je Scanpunkt** in kcal/mol/A bzw. kcal/mol/Grad, auch fuer Scans
@@ -89,6 +90,8 @@ deploy/www2/mopac-installieren.sh  dasselbe fuer MOPAC (noch nicht angebunden)
 deploy/www2/passwort-setzen.py     schreibt die Passwortableitung, laeuft drueben
 deploy/www2/scan-pruefen.py        vermisst einen Scan Bild fuer Bild
 deploy/www2/konten.py          Anmeldung und eigener Ordner (HMAC der Adresse, Token)
+deploy/www2/seite.cgi          Pforte: index.html nur mit Anmeldung, sonst anmelden.html
+deploy/www2/anmelden.html      die Anmeldeseite
 test/konten_pruefen.py         Pruefungen dazu, samt ganzem CGI - ohne Netz und Mailer
 deploy/bra08/xtb-server.py     derselbe Kern als HTTPS-Dienst (Alternative)
 deploy/lokal/xtb-helfer.py     Helfer am eigenen Rechner, reicht nach bra08 durch

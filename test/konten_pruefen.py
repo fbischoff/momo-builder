@@ -222,33 +222,41 @@ finally:
 
 
 # --- Das ganze CGI, wie Apache es startet ---------------------------------------
-# Mit eigener Ablage (MOLBAU_DATEN) und Mails in eine Datei
-# (MOLBAU_MAIL_PROTOKOLL). Der Rechenkern liegt hier nicht neben dem CGI -
-# fuer die Frage, ob ein Token das gemeinsame Passwort ersetzt, genuegt es,
-# dass die Anfrage an der Anmeldung vorbeikommt.
+# In einer Kopie des Webverzeichnisses, so wie deploy.sh es hochlaedt: Seite,
+# Pforte, Anmeldeseite, CGI und Module nebeneinander. Mit eigener Ablage
+# (MOLBAU_DATEN) und Mails in eine Datei (MOLBAU_MAIL_PROTOKOLL). Der
+# Rechenkern fehlt hier - fuer die Frage, ob eine Anfrage an der Anmeldung
+# vorbeikommt, genuegt das.
 import subprocess
 
-CGI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deploy", "www2", "xtb.cgi")
+PROJEKT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TMP = tempfile.mkdtemp(prefix="molbau-cgi-")
 try:
+    WEB = os.path.join(TMP, "web")
+    os.mkdir(WEB)
+    for quelle in ("index.html", "deploy/www2/xtb.cgi", "deploy/www2/seite.cgi",
+                   "deploy/www2/konten.py", "deploy/www2/anmelden.html"):
+        shutil.copy(os.path.join(PROJEKT, quelle), WEB)
     DATEN = os.path.join(TMP, "molbau-daten")
     os.mkdir(DATEN)
     PROTO = os.path.join(TMP, "post.jsonl")
 
-    def cgi(auftrag=None, token=None, daten=DATEN):
+    def cgi(auftrag=None, cookie=None, daten=DATEN, skript="xtb.cgi", kopf_token=None):
         env = {"PATH": os.environ.get("PATH", ""), "MOLBAU_MAIL_PROTOKOLL": PROTO,
-               "HTTP_HOST": "www2.example", "SCRIPT_NAME": "/seite/xtb.cgi"}
+               "HTTP_HOST": "www2.example", "SCRIPT_NAME": "/seite/" + skript, "HTTPS": "on"}
         if daten:
             env["MOLBAU_DATEN"] = daten
-        if token:
-            env["HTTP_X_MOLBAU_TOKEN"] = token
+        if cookie:
+            env["HTTP_COOKIE"] = cookie
+        if kopf_token:
+            env["HTTP_X_MOLBAU_TOKEN"] = kopf_token
         rumpf = b""
         if auftrag is None:
             env["REQUEST_METHOD"] = "GET"
         else:
             rumpf = json.dumps(auftrag).encode()
             env.update(REQUEST_METHOD="POST", CONTENT_LENGTH=str(len(rumpf)))
-        p = subprocess.run([sys.executable, CGI], input=rumpf, env=env,
+        p = subprocess.run([sys.executable, os.path.join(WEB, skript)], input=rumpf, env=env,
                            stdout=subprocess.PIPE, timeout=60)
         kopf, _, koerper = p.stdout.partition(b"\r\n\r\n")
         kopf = kopf.decode("latin-1")
@@ -257,10 +265,27 @@ try:
             return status, json.loads(koerper), kopf
         return status, koerper, kopf
 
+    def setcookie(kopf):
+        for z in kopf.split("\r\n"):
+            if z.lower().startswith("set-cookie:"):
+                return z.split(":", 1)[1].strip()
+        return None
+
+    # --- Pforte ohne Anmeldung --------------------------------------------------
+    st, roh, kopf = cgi(skript="seite.cgi")
+    pruef("Pforte: ohne Anmeldung die Anmeldeseite, nicht die Seite",
+          st == 200 and b'id="anmeldeSeite"' in roh and b'id="pse"' not in roh)
+    pruef("Pforte: nicht zwischenspeichern, haengt am Cookie",
+          "no-store" in kopf and "Vary: Cookie" in kopf)
+    st, roh, _ = cgi(skript="seite.cgi", daten=os.path.join(TMP, "fehlt"))
+    pruef("Pforte: ohne Ablage verschlossen (503), nicht offen",
+          st == 503 and b'id="pse"' not in roh)
+    st, roh, _ = cgi(skript="seite.cgi", cookie="molbau_token=v1.unsinn.1.2")
+    pruef("Pforte: gefaelschtes Cookie - Anmeldeseite", b'id="anmeldeSeite"' in roh)
+
     st, j, _ = cgi({"aktion": "konten_auskunft"})
-    pruef("CGI: Auskunft ohne Anmeldung, Konten eingerichtet", st == 200 and j.get("konten") is True)
-    st, j, _ = cgi({"aktion": "konten_auskunft"}, daten=os.path.join(TMP, "fehlt"))
-    pruef("CGI: ohne Ablage keine Konten - aber kein Fehler", st == 200 and j.get("konten") is False)
+    pruef("CGI: Auskunft ohne Anmeldung", st == 200 and j.get("konten") is True and
+          j.get("angemeldet") is False)
     st, j, _ = cgi({"aktion": "passwort_anfordern", "adresse": "jemand@gmail.com"})
     pruef("CGI: fremde Domain abgewiesen", st == 400 and not os.path.exists(PROTO), str(j.get("fehler"))[:50])
     st, j, _ = cgi({"aktion": "passwort_anfordern", "adresse": "test.person@hu-berlin.de"})
@@ -270,29 +295,54 @@ try:
           "Status %d" % st)
     pw = next((z.strip() for z in post[0]["text"].splitlines() if z.strip().count("-") == 2
                and len(z.strip()) == 14), None) if post else None
-    st, j, _ = cgi({"aktion": "anmelden", "adresse": "test.person@hu-berlin.de", "passwort": pw})
-    tok = j.get("token") if isinstance(j, dict) else None
-    pruef("CGI: anmelden liefert ein Token", st == 200 and tok, "Status %d" % st)
+
+    # --- Anmelden setzt das Cookie ------------------------------------------------
+    st, j, kopf = cgi({"aktion": "anmelden", "adresse": "test.person@hu-berlin.de", "passwort": pw})
+    sc = setcookie(kopf) or ""
+    pruef("CGI: anmelden setzt ein Cookie", st == 200 and sc.startswith("molbau_token=v1."), sc[:40])
+    pruef("CGI: Cookie HttpOnly, SameSite=Strict, Secure, nur dieser Pfad, 12 h",
+          all(t in sc for t in ("HttpOnly", "SameSite=Strict", "Secure", "Path=/seite/",
+                                "Max-Age=%d" % KO.TOKEN_SEKUNDEN)), sc[sc.find(";"):])
+    pruef("CGI: das Token steht nicht im Rumpf (JavaScript soll es nie sehen)",
+          "token" not in j and "v1." not in json.dumps(j))
+    COOKIE = sc.split(";")[0]
+
+    st, roh, _ = cgi(skript="seite.cgi", cookie="anderes=1; " + COOKIE)
+    pruef("Pforte: mit Cookie die Seite", st == 200 and b'id="pse"' in roh)
+    st, j, _ = cgi({"aktion": "konten_auskunft"}, COOKIE)
+    pruef("CGI: Auskunft mit Cookie: angemeldet", j.get("angemeldet") is True)
+
+    # --- Ordner mit Cookie -------------------------------------------------------
     st, j, _ = cgi({"aktion": "ablegen", "name": "wasser.xyz",
-                    "inhalt": base64.b64encode(b"3\n\nO 0 0 0\n").decode()}, tok)
-    pruef("CGI: ablegen mit Token", st == 200 and j.get("name") == "wasser.xyz")
+                    "inhalt": base64.b64encode(b"3\n\nO 0 0 0\n").decode()}, COOKIE)
+    pruef("CGI: ablegen mit Cookie", st == 200 and j.get("name") == "wasser.xyz")
     st, j, _ = cgi({"aktion": "ablegen", "name": "x.xyz", "inhalt": "eA=="})
-    pruef("CGI: ablegen ohne Token: 401", st == 401)
-    st, roh, kopf = cgi({"aktion": "holen", "name": "wasser.xyz"}, tok)
+    pruef("CGI: ablegen ohne Anmeldung: 401", st == 401)
+    st, roh, kopf = cgi({"aktion": "holen", "name": "wasser.xyz"}, COOKIE)
     pruef("CGI: holen liefert die Datei, nicht JSON",
           st == 200 and roh == b"3\n\nO 0 0 0\n" and 'filename="wasser.xyz"' in kopf)
-    st, roh, kopf = cgi({"aktion": "alle_zip"}, tok)
+    st, roh, kopf = cgi({"aktion": "alle_zip"}, COOKIE)
     pruef("CGI: ZIP", st == 200 and "application/zip" in kopf and
           zipfile.ZipFile(io.BytesIO(roh)).namelist() == ["wasser.xyz"])
-    # Rechnen: ohne gemeinsames Passwort und ohne Token -> 401. Mit Token
-    # kommt die Anfrage an der Anmeldung vorbei (und scheitert hier erst am
-    # fehlenden Rechenkern, 503).
+
+    # --- Rechnen: Cookie statt gemeinsamem Passwort -----------------------------------
+    # Ohne Anmeldung 401. Mit Cookie kommt die Anfrage an der Anmeldung vorbei
+    # (und scheitert hier erst am fehlenden Rechenkern, 503).
     st, j, _ = cgi()
     pruef("CGI: Rechendienst ohne Anmeldung: 401", st == 401 and j.get("anmeldung"))
-    st, j, _ = cgi(None, tok)
-    pruef("CGI: Rechendienst mit Token: an der Anmeldung vorbei", st != 401, "Status %d" % st)
-    st, j, _ = cgi(None, tok[:-2] + "00")
-    pruef("CGI: Rechendienst mit gefaelschtem Token: 401", st == 401)
+    st, j, _ = cgi(None, COOKIE)
+    pruef("CGI: Rechendienst mit Cookie: an der Anmeldung vorbei", st != 401, "Status %d" % st)
+    st, j, _ = cgi(None, kopf_token=COOKIE.split("=", 1)[1])
+    pruef("CGI: Token im Kopf geht auch (fuer Skripte)", st != 401, "Status %d" % st)
+    st, j, _ = cgi(None, COOKIE[:-2] + "00")
+    pruef("CGI: Rechendienst mit gefaelschtem Cookie: 401", st == 401)
+
+    # --- Abmelden ------------------------------------------------------------------
+    st, j, kopf = cgi({"aktion": "abmelden"}, COOKIE)
+    sc = setcookie(kopf) or ""
+    pruef("CGI: abmelden loescht das Cookie", st == 200 and sc.startswith("molbau_token=;") and
+          "Max-Age=0" in sc, sc[:50])
+
     gefunden = [os.path.join(w, d) for w, _, ds in os.walk(DATEN) for d in ds
                 if b"test.person" in open(os.path.join(w, d), "rb").read()]
     pruef("CGI: die Adresse steht in keiner Datei der Ablage", not gefunden, ", ".join(gefunden))

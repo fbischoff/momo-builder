@@ -33,12 +33,11 @@ Der Trainer braucht cgiwrap, Python-Abhaengigkeiten, einen stabilen
 Sitzungsschluessel und ein 700er-Verzeichnis, damit Apache den Quelltext nicht
 ausliefert. Hier ist es weniger, aber nicht mehr nichts:
 
-- **Die Seite selbst ist statisch.** Zeichnen, Kraftfeld, Optimieren, Scannen,
-  Export - alles im Browser. Wer nur damit arbeitet, spricht keinen Endpunkt
-  an, und es entsteht kein personenbezogenes Datum, nicht einmal ein
-  Pseudonym. Das gilt nicht mehr fuer die, die sich **anmelden** (siehe
-  "Anmeldung und eigener Ordner"): fuer sie entsteht ein Pseudonym und ein
-  Ordner mit ihren Dateien.
+- **Die Seite selbst ist statisch, aber nicht offen.** Zeichnen, Kraftfeld,
+  Optimieren, Scannen, Export - alles im Browser. Ausgeliefert wird sie aber
+  nur nach **Anmeldung** mit einer Adresse `@hu-berlin.de` (siehe "Anmeldung
+  und eigener Ordner"). Damit entsteht fuer jeden Nutzer ein Pseudonym, und
+  fuer jeden, der exportiert, ein Ordner mit Dateien.
 - **Der Rechendienst ist es nicht.** `xtb.cgi` startet ein Programm auf einem
   Server, der zwanzig anderen Einrichtungen gehoert. Deshalb hat er ein
   Passwort (sonst waere es ein offener Rechenzugang unter HU-Namen) und enge
@@ -247,15 +246,35 @@ gleichermassen.
 
 ## Anmeldung und eigener Ordner
 
-Wer sich mit einer Adresse `@hu-berlin.de` (auch Unterdomains) anmeldet,
-bekommt einen Ordner auf dem Server. Die Exportknoepfe der Seite legen ihre
-Dateien dann dort ab statt im Download, "Meine Dateien" holt sie wieder.
-Rechnen geht mit der Anmeldung ohne das gemeinsame Passwort. Das Modul ist
-`konten.py`, die Pruefungen `test/konten_pruefen.py`.
+**Die Seite gibt es nur mit Anmeldung.** Adresse `@hu-berlin.de` (auch
+Unterdomains), Passwort per Mail. Angemeldet legen die Exportknoepfe ihre
+Dateien im eigenen Ordner auf dem Server ab statt im Download, "Meine
+Dateien" holt sie wieder, und gerechnet wird ohne das gemeinsame Passwort.
 
 ```
-Adresse --> Passwort per Mail (sendmail) --> Anmeldung (Token, 12 h) --> Ordner
+Browser --> seite.cgi --+-- gueltiges Cookie --> index.html
+                        +-- sonst ------------> anmelden.html --> xtb.cgi
+                                                (Passwort per Mail, Anmelden,
+                                                 setzt das Cookie)
 ```
+
+| Datei | Rolle |
+|---|---|
+| `seite.cgi` | Pforte, `DirectoryIndex`. Liefert `index.html` nur mit gueltigem Cookie; ohne Ablage gar nicht (503) - verschlossen statt offen |
+| `anmelden.html` | Anmeldeseite, frei abrufbar (enthaelt nichts) |
+| `konten.py` | Konten, Passwoerter, Token, Ordner |
+| `.htaccess` | sperrt den direkten Abruf von `index.html` |
+
+Das Token liegt in einem Cookie `molbau_token`: HttpOnly (kein JavaScript
+kommt heran, auch kein eingeschleustes), SameSite=Strict (eine fremde Seite
+kann keinen Auftrag damit absetzen), Secure, Pfad nur dieses Verzeichnis,
+zwoelf Stunden. Es steht nie im Rumpf einer Antwort. Abmelden loescht das
+Cookie; das Token selbst verfaellt mit seiner Zeit, einen Sitzungsspeicher,
+in dem es sich streichen liesse, gibt es nicht.
+
+Frei bleiben `vendor/three.min.js` (eine freie Bibliothek) und
+`beispiele/*.xyz`. Am eigenen Rechner bleibt `index.html` per Doppelklick
+benutzbar, ohne Anmeldung - die Pforte gibt es nur auf dem Server.
 
 **Was gespeichert wird, und was nicht:**
 
@@ -290,9 +309,10 @@ erfasst. Ist sie abrufbar, bricht `deploy.sh` ab. Geloescht wird dort von
 Absender der Mail: ohne weiteres setzt sendmail `webserv@...`. Ein anderer
 Absender: `MOLBAU_MAIL_VON` in `xtb.cgi` setzen.
 
-Ganz abschalten: `~/molbau-daten/` umbenennen. Die Seite zeigt den
-Abschnitt "Anmeldung" dann nicht mehr; Rechnen mit dem gemeinsamen Passwort
-geht weiter.
+Ohne `~/molbau-daten/` gibt es keine Anmeldung und damit **keine Seite**:
+`seite.cgi` antwortet dann mit 503. Wer die Seite wieder ohne Anmeldung
+anbieten will, setzt in der `.htaccess` `DirectoryIndex index.html` und
+nimmt die Sperre fuer `index.html` heraus.
 
 ## Aenderungen einspielen
 
@@ -310,8 +330,9 @@ Danach misst es von aussen nach:
 
 | Messung | wogegen sie schuetzt |
 |---|---|
-| HTTP 200 auf die Seite | falsches `WWW2_SITE`/`WWW2_WEB_DIR`, fehlender `DirectoryIndex` |
-| `id="pse"` im Quelltext | Apache liefert ein Verzeichnislisting oder eine Fehlerseite statt der Seite |
+| HTTP 200 auf die Seite | falsches `WWW2_SITE`/`WWW2_WEB_DIR`, fehlender `DirectoryIndex`; 503 heisst: keine Ablage, Seite verschlossen |
+| ohne Cookie `id="anmeldeSeite"`, **nicht** `id="pse"` | **Abbruchgrund**: kommt die Seite selbst, ist die Pforte offen |
+| `index.html` direkt 403/404 | **Abbruchgrund**: sonst laege die Seite am Anmelden vorbei da |
 | `vendor/three.min.js` 200 und > 100 kB | die haeufigste Art, das kaputtzumachen: three.js nicht mit hochgeladen. Die Seite laedt dann, aber die 3D-Flaeche bleibt leer. |
 | `beispiele/wasser.xyz` 200 | nur ein Hinweis, nicht kritisch |
 | `.molbau-passwort-hash` 403/404 | die Punktdateisperre ist das einzige, was die Ableitung vom Netz trennt |
@@ -335,7 +356,8 @@ bleibt immer verschont.
 | alte Fassung im Browser | Strg+Umschalt+R. Die `.htaccess` setzt fuer `index.html` bereits Cache-Dauer 0, fuer `three.min.js` bewusst 30 Tage |
 | "Dienst ist noch nicht eingerichtet", mit Pfadliste | `~/.molbau-passwort-hash` fehlt oder ist nicht lesbar: `xtb-installieren.sh --passwort`. Die Liste sagt zu jedem Pfad, ob die Datei fehlt, da aber unlesbar ist, oder ob das CGI nicht einmal in das Verzeichnis kommt - drei Ursachen, die sich sonst nicht unterscheiden lassen |
 | HTTP 503 vom Rechendienst, mit Pfadliste | xtb fehlt oder ist fuer `webserv` nicht ausfuehrbar: `xtb-installieren.sh` |
-| Kein Abschnitt "Anmeldung" auf der Seite | das CGI findet `~/molbau-daten/` nicht, oder `konten.py` fehlt neben `xtb.cgi`: `deploy.sh` |
+| "Die Anmeldung ist auf diesem Server nicht eingerichtet" statt der Seite | `seite.cgi` findet `~/molbau-daten/` nicht, oder `konten.py` fehlt: `deploy.sh` |
+| Nach dem Anmelden wieder die Anmeldeseite | das Cookie kommt nicht an: Seite ueber `https://` aufrufen (Secure), und unter derselben Adresse wie `xtb.cgi` (Pfad) |
 | "Die Mail konnte nicht verschickt werden (sendmail N)" | sendmail laeuft als `webserv` nicht durch - auf der Konsole `echo test \| /usr/sbin/sendmail -v adresse` probieren |
 | "Der Rechner ist ausgelastet" | beide Plaetze belegt. Die Schleuse wartet bis zu 60 s auf einen freien |
 | Zeitgrenze ueberschritten | 60 s sind hier eine Notbremse, kein Budget. Weniger Atome oder weniger Scanpunkte |

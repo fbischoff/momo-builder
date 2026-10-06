@@ -99,6 +99,8 @@ cp deploy/www2/xtb.cgi    "$STAGE/"
 cp deploy/bra08/rechen_kern.py "$STAGE/"
 # Anmeldung und Ordner. Ein Modul wie der Kern; die .htaccess sperrt *.py.
 cp deploy/www2/konten.py "$STAGE/"
+# Die Pforte: index.html nur mit Anmeldung, sonst die Anmeldeseite.
+cp deploy/www2/seite.cgi deploy/www2/anmelden.html "$STAGE/"
 
 say "Zu uebertragen:"
 ( cd "$STAGE" && find . -type f | sed 's|^\./|  |' | sort )
@@ -137,6 +139,7 @@ find . -type d -exec chmod 755 {} +
 find . -type f -exec chmod 644 {} +
 # www2 verlangt fuer CGI 0555-0775, sonst antwortet Apache mit 403.
 [ -f xtb.cgi ] && chmod 755 xtb.cgi
+[ -f seite.cgi ] && chmod 755 seite.cgi
 # Absoluten Pfad zur Passwortdatei einsetzen, falls der Schutz aktiviert wurde.
 sed -i "s|__HTPASSWD__|$HOME/$WEB_DIR/.htpasswd|" .htaccess
 [ -f .htpasswd ] && chmod 644 .htpasswd
@@ -173,7 +176,9 @@ hole() { curl -sS -m 30 "${AUTH[@]+"${AUTH[@]}"}" "$@"; }
 
 code="$(hole -o /dev/null -w '%{http_code}' "$URL" || echo 000)"
 case "$code" in
-    200) echo "  HTTP 200 - Seite laeuft." ;;
+    200) echo "  HTTP 200 - die Pforte antwortet." ;;
+    503) echo "  HTTP 503 - die Pforte findet ~/molbau-daten/ nicht und haelt die" >&2
+         echo "  Seite verschlossen. Schritt 4b oben ansehen." >&2; exit 1 ;;
     401) echo "  HTTP 401 - Passwortschutz aktiv."
          echo "  Fuer einen echten Test: MOLBAU_AUTH='nutzer:passwort' $0"; exit 0 ;;
     403) echo "  HTTP 403 - Leserecht oder DirectoryIndex pruefen." >&2; exit 1 ;;
@@ -185,10 +190,15 @@ esac
 # grep -q steigt beim ersten Treffer aus, schliesst damit die Pipe, curl bricht
 # mit Fehler 56 ab, und "set -o pipefail" macht daraus einen Fehlschlag der
 # ganzen Pipeline. Die Pruefung schlug also gerade dann fehl, wenn sie zutraf.
+# Ohne Cookie muss die Anmeldeseite kommen - und auf keinen Fall die Seite
+# selbst: dann waere die Pforte offen.
 seite="$(hole "$URL" || true)"
 case "$seite" in
-    *'id="pse"'*) echo "  Inhalt ok - Periodensystem im Quelltext gefunden." ;;
-    *) echo "  Antwort ist nicht der Molekuelbaukasten (Verzeichnislisting?)." >&2
+    *'id="pse"'*) echo "  OFFEN: ohne Anmeldung kommt die Seite selbst heraus!" >&2
+                  echo "  DirectoryIndex in der .htaccess pruefen (seite.cgi)." >&2
+                  exit 1 ;;
+    *'id="anmeldeSeite"'*) echo "  Inhalt ok - ohne Anmeldung die Anmeldeseite." ;;
+    *) echo "  Antwort ist weder Anmeldeseite noch Seite (Verzeichnislisting?)." >&2
        exit 1 ;;
 esac
 
@@ -221,6 +231,9 @@ nicht_abrufbar "$HOME_URL" ".molbau-passwort-hash" ".molbau-passwort" ".ssh/auth
 # xtb_kern.py steht mit auf der Liste: so hiess der Kern frueher, und eine
 # alte Kopie kann drueben liegengeblieben sein (deploy.sh raeumt nur mit
 # --clean auf). Die .htaccess sperrt inzwischen jede .py-Datei.
+# index.html direkt: am Anmelden vorbei. Abbruchgrund.
+nicht_abrufbar "$URL" "index.html" || exit 1
+
 nicht_abrufbar "$URL" "rechen_kern.py" "xtb_kern.py" "konten.py" \
     || echo "  <FilesMatch>-Block in der .htaccess pruefen (AllowOverride?)." >&2
 
@@ -296,4 +309,4 @@ case "$kauskunft" in
 esac
 
 say "Fertig: ${URL}"
-echo "Kein Neustart notwendig - die Seite ist statisch."
+echo "Kein Neustart notwendig - Seite und CGIs werden je Anfrage gelesen."

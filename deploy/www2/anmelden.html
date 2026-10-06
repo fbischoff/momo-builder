@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Molekuelbaukasten - Anmeldung</title>
+<!--
+  Wird von seite.cgi ausgeliefert, solange kein gueltiges Cookie da ist.
+  Die Anmeldung selbst macht xtb.cgi (konten.py): es setzt das Cookie, und
+  ein Neuladen holt dann ueber seite.cgi die eigentliche Seite.
+-->
+<style>
+* { box-sizing: border-box; }
+html, body {
+    margin: 0; padding: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px; color: #1a1a1a; background: #f4f4f4;
+}
+main {
+    max-width: 440px; margin: 9vh auto 40px; padding: 26px 26px 20px;
+    background: #fff; border: 1px solid #d6dbe0; border-radius: 8px;
+}
+@media (max-width: 480px) { main { margin: 16px; padding: 20px 16px; } }
+h1 { font-size: 20px; margin: 0 0 6px; }
+p { line-height: 1.45; margin: 0 0 14px; }
+.hinweis { color: #55606b; font-size: 13px; }
+label { display: block; font-weight: 600; font-size: 13px; margin: 0 0 4px; }
+input {
+    width: 100%; padding: 8px 10px; font: inherit;
+    border: 1px solid #b9c2c9; border-radius: 4px; margin-bottom: 10px;
+}
+input:focus { outline: 2px solid #2c6fb5; outline-offset: -1px; border-color: #2c6fb5; }
+button {
+    width: 100%; padding: 9px 12px; font: inherit; cursor: pointer;
+    background: #fff; border: 1px solid #b9c2c9; border-radius: 4px;
+}
+button:hover { background: #f0f3f6; }
+button.haupt { background: #2c6fb5; border-color: #2c6fb5; color: #fff; font-weight: 600; }
+button.haupt:hover { background: #245e9c; }
+button:disabled { opacity: .55; cursor: default; }
+.schritt { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid #eceff2; }
+.nr {
+    display: inline-flex; width: 20px; height: 20px; border-radius: 50%;
+    background: #2c6fb5; color: #fff; font-size: 12px; font-weight: 700;
+    align-items: center; justify-content: center; margin-right: 6px;
+}
+#status { min-height: 1.4em; margin: 14px 0 0; font-size: 14px; }
+#status.fehler { color: #c0392b; }
+footer { margin-top: 20px; }
+</style>
+</head>
+<body>
+<main id="anmeldeSeite">
+    <h1>Molekuelbaukasten</h1>
+    <p class="hinweis">Zugang nur mit einer Adresse der Humboldt-Universitaet.</p>
+
+    <form id="formAdresse" class="schritt" novalidate>
+        <label for="adresse"><span class="nr">1</span>Adresse</label>
+        <input type="email" id="adresse" placeholder="name@hu-berlin.de"
+               autocomplete="email" required>
+        <button type="submit" id="btnAnfordern">Passwort per Mail schicken</button>
+    </form>
+
+    <form id="formPasswort" class="schritt" novalidate>
+        <label for="passwort"><span class="nr">2</span>Passwort aus der Mail</label>
+        <input type="password" id="passwort" placeholder="abcd-efgh-jkmn"
+               autocomplete="current-password" required>
+        <button type="submit" class="haupt" id="btnAnmelden">Anmelden</button>
+    </form>
+
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <footer class="hinweis">
+        <p>Ein Passwort gilt, bis Sie ein neues benutzen; wer seines verloren hat, fordert
+        einfach ein neues an. Die Anmeldung haelt zwoelf Stunden.</p>
+        <p style="margin:0">Gespeichert wird nicht Ihre Adresse, sondern nur ein Pruefwert
+        daraus. Dateien, die Sie im eigenen Ordner ablegen, liegen unverschluesselt auf einem
+        Webserver der HU, den sich mehrere Einrichtungen teilen. Konto und Ordner werden nach
+        180 Tagen ohne Anmeldung geloescht.</p>
+    </footer>
+</main>
+<script>
+(function () {
+    var HU = /^[a-z0-9._%+-]+@([a-z0-9-]+\.)*hu-berlin\.de$/;
+    var status = document.getElementById("status");
+    function melde(text, fehler) { status.textContent = text; status.className = fehler ? "fehler" : ""; }
+    function adresse() {
+        var a = document.getElementById("adresse").value.trim().toLowerCase();
+        if (!HU.test(a)) {
+            melde("Bitte eine Adresse der Humboldt-Universitaet angeben (endet auf hu-berlin.de).", true);
+            document.getElementById("adresse").focus();
+            return null;
+        }
+        return a;
+    }
+    // Die Antwort ist JSON, auch bei 401 oder 429 - darin steht die
+    // Begruendung, die angezeigt werden soll.
+    function rufe(auftrag) {
+        return fetch("xtb.cgi", { method: "POST", credentials: "same-origin",
+                                  headers: { "content-type": "application/json" },
+                                  body: JSON.stringify(auftrag) })
+            .then(function (r) { return r.text(); })
+            .then(function (t) {
+                var j;
+                try { j = JSON.parse(t); } catch (e) { throw new Error("Der Dienst antwortet nicht."); }
+                if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
+                return j;
+            });
+    }
+    function sperren(knopf, an) { document.getElementById(knopf).disabled = an; }
+
+    document.getElementById("formAdresse").addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var a = adresse(); if (!a) return;
+        sperren("btnAnfordern", true); melde("Wird verschickt ...");
+        rufe({ aktion: "passwort_anfordern", adresse: a })
+            .then(function () {
+                melde("Das Passwort ist unterwegs an " + a + ". Bitte im Postfach nachsehen " +
+                      "(auch im Spam) und bei 2 eintragen.");
+                document.getElementById("passwort").focus();
+            })
+            .catch(function (e) { melde(e.message, true); })
+            .then(function () { sperren("btnAnfordern", false); });
+    });
+
+    document.getElementById("formPasswort").addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var a = adresse(); if (!a) return;
+        var pw = document.getElementById("passwort").value.trim();
+        if (!pw) { melde("Erst das Passwort aus der Mail eintragen.", true); return; }
+        sperren("btnAnmelden", true); melde("Anmeldung ...");
+        rufe({ aktion: "anmelden", adresse: a, passwort: pw })
+            .then(function () {
+                // Nur zum Anzeigen in der Seite ("angemeldet als ..."); der
+                // Server kennt die Adresse nicht.
+                try { sessionStorage.setItem("molbau-adresse", a); } catch (e) {}
+                melde("Angemeldet - die Seite wird geladen ...");
+                location.reload();
+            })
+            .catch(function (e) { melde(e.message, true); sperren("btnAnmelden", false); });
+    });
+})();
+</script>
+</body>
+</html>

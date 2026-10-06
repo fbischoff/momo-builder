@@ -412,35 +412,10 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 </div>
             </details>
 
-            <!-- Nur zu sehen, wenn der Dienst Konten hat (konten_auskunft). -->
+            <!-- Nur zu sehen, wenn man angemeldet ist - auf www2 kommt die Seite
+                 ohnehin nur mit Anmeldung heraus (seite.cgi). -->
             <details class="block" id="abschnittKonto" style="display:none">
                 <summary>Anmeldung <span id="kontoMarke"></span></summary>
-                <div id="kontoAus">
-                    <p class="hinweis">Mit einer Adresse der HU gibt es einen eigenen Ordner auf
-                        dem Server: die Exportknoepfe legen ihre Dateien dort ab, und sie lassen
-                        sich spaeter wieder herunterladen. Rechnen geht dann ohne das gemeinsame
-                        Passwort.</p>
-                    <div class="feldzeile">
-                        <label for="kontoAdresse">Adresse</label>
-                        <input type="email" id="kontoAdresse" style="flex:1"
-                               placeholder="name@hu-berlin.de" autocomplete="email">
-                    </div>
-                    <div class="knopfreihe">
-                        <button id="btnPasswortAnfordern">Passwort per Mail</button>
-                    </div>
-                    <div class="feldzeile">
-                        <label for="kontoPasswort">Passwort</label>
-                        <input type="password" id="kontoPasswort" style="flex:1"
-                               placeholder="abcd-efgh-jkmn" autocomplete="current-password">
-                    </div>
-                    <div class="knopfreihe">
-                        <button class="haupt" id="btnAnmelden">Anmelden</button>
-                    </div>
-                    <p class="hinweis">Gespeichert wird nicht die Adresse, sondern nur ein
-                        Pruefwert daraus. Die Dateien im Ordner liegen unverschluesselt auf einem
-                        Webserver der HU, den sich mehrere Einrichtungen teilen. Konto und Ordner
-                        werden nach 180 Tagen ohne Anmeldung geloescht.</p>
-                </div>
                 <div id="kontoAn" style="display:none">
                     <p style="margin:0 0 6px">Angemeldet als <b id="kontoWer"></b></p>
                     <label style="width:auto"><input type="checkbox" id="ordnerExporte" checked>
@@ -452,6 +427,9 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     </div>
                     <div id="ordnerListe"></div>
                 </div>
+                <p class="hinweis">Die Dateien im Ordner liegen unverschluesselt auf einem
+                    Webserver der HU, den sich mehrere Einrichtungen teilen. Konto und Ordner
+                    werden nach 180 Tagen ohne Anmeldung geloescht.</p>
                 <p class="hinweis" id="kontoStatus"></p>
             </details>
 
@@ -4125,8 +4103,6 @@ function base64Utf8(text) {
 
 function dienstKopf() {
     var k = { "content-type": "application/json" };
-    // Angemeldet: das Token ersetzt das gemeinsame Passwort.
-    if (konto.token) k["X-Molbau-Token"] = konto.token;
     // Basic Auth ausdruecklich mitschicken, statt den Browser fragen zu lassen:
     // bei fetch loest ein 401 keinen Anmeldedialog aus, es gaebe nur einen
     // Fehler ohne Erklaerung.
@@ -4162,7 +4138,7 @@ function antwortLesen(r) {
 
 function dienstRufen(auftrag) {
     if (!rechner.url) return Promise.reject(new Error("Keine Adresse fuer den Rechendienst."));
-    return fetch(rechner.url, { method: "POST", headers: dienstKopf(),
+    return fetch(rechner.url, { method: "POST", headers: dienstKopf(), credentials: "same-origin",
                                 body: JSON.stringify(auftrag) })
         .then(antwortLesen)
         .then(function (j) {
@@ -4480,15 +4456,15 @@ function dienstScannen() {
 // =====================================================================
 // ANMELDUNG UND EIGENER ORDNER
 // =====================================================================
-// Gegenstueck zu deploy/www2/konten.py. Das Token liegt im sessionStorage:
-// es ueberlebt ein Neuladen, aber nicht das Schliessen des Tabs, und es
-// verfaellt ohnehin nach zwoelf Stunden. Die Adresse steht dort auch - nur
-// im eigenen Browser, zum Anzeigen; der Server kennt sie nicht.
-var konto = { token: "", adresse: "", ablauf: 0 };
-var KONTO_SCHLUESSEL = "molbau-konto";
-var HU_ADRESSE = /^[a-z0-9._%+-]+@([a-z0-9-]+\.)*hu-berlin\.de$/;
+// Gegenstueck zu deploy/www2/konten.py. Angemeldet wird nicht hier, sondern
+// vorher: auf www2 liefert seite.cgi diese Seite nur mit gueltigem Cookie
+// aus, sonst die Anmeldeseite. Das Cookie ist HttpOnly - diese Seite sieht
+// es nie und muss es auch nicht: fetch schickt es von selbst mit. Ob man
+// angemeldet ist, sagt deshalb der Dienst (konten_auskunft). Die Adresse
+// hat die Anmeldeseite im sessionStorage hinterlassen, nur zum Anzeigen.
+var konto = { an: false, adresse: "" };
 
-function angemeldet() { return !!konto.token && konto.ablauf > Date.now(); }
+function angemeldet() { return konto.an; }
 function zugang() { return !!rechner.passwort || angemeldet(); }
 
 function kontoMelden(text, fehler) {
@@ -4497,34 +4473,22 @@ function kontoMelden(text, fehler) {
     m.style.color = fehler ? "#c0392b" : "";
 }
 
-function kontoSichern() {
-    try {
-        if (konto.token) sessionStorage.setItem(KONTO_SCHLUESSEL, JSON.stringify(konto));
-        else sessionStorage.removeItem(KONTO_SCHLUESSEL);
-    } catch (e) { /* privates Fenster: dann eben nur bis zum Neuladen */ }
-}
-
-function kontoLaden() {
-    try {
-        var k = JSON.parse(sessionStorage.getItem(KONTO_SCHLUESSEL) || "null");
-        if (k && k.token && k.ablauf > Date.now()) konto = k;
-    } catch (e) { /* ebenso */ }
-}
+// Abgelaufen oder abgemeldet: neu laden. seite.cgi zeigt dann die
+// Anmeldeseite - statt bei jedem Export dieselbe Meldung.
+function zurAnmeldung() { location.reload(); }
 
 // Antwort ist JSON - oder, mit roh, eine Datei als Blob (holen, alle_zip).
 function kontoRufen(auftrag, roh) {
     if (!rechner.url) return Promise.reject(new Error("Kein Dienst - die Seite laeuft nicht vom Server."));
-    var k = { "content-type": "application/json" };
-    if (konto.token) k["X-Molbau-Token"] = konto.token;
-    return fetch(rechner.url, { method: "POST", headers: k, body: JSON.stringify(auftrag) })
+    return fetch(rechner.url, { method: "POST", credentials: "same-origin",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify(auftrag) })
         .then(function (r) {
             var typ = (r.headers && r.headers.get("content-type")) || "";
             if (roh && r.ok && typ.indexOf("application/json") < 0) return r.blob();
             return antwortLesen(r).then(function (j) {
                 if (!j.ok) {
-                    // Abgelaufen oder ungueltig: abmelden, statt bei jedem
-                    // Export dieselbe Meldung zu zeigen.
-                    if (r.status === 401 && konto.token) kontoAbmelden("Anmeldung abgelaufen - bitte neu anmelden.");
+                    if (r.status === 401 && konto.an) zurAnmeldung();
                     throw new Error(j.fehler || "unbekannter Fehler");
                 }
                 return j;
@@ -4534,9 +4498,9 @@ function kontoRufen(auftrag, roh) {
 
 function kontoZeigen() {
     var an = angemeldet();
-    document.getElementById("kontoAus").style.display = an ? "none" : "";
+    document.getElementById("abschnittKonto").style.display = an ? "" : "none";
     document.getElementById("kontoAn").style.display = an ? "" : "none";
-    document.getElementById("kontoWer").textContent = konto.adresse;
+    document.getElementById("kontoWer").textContent = konto.adresse || "(Adresse nicht bekannt)";
     document.getElementById("kontoMarke").textContent = an ? "angemeldet" : "";
     // Wer angemeldet ist, braucht das gemeinsame Passwort nicht.
     document.getElementById("zeilePasswort").style.display = an ? "none" : "";
@@ -4587,70 +4551,35 @@ function ordnerAuffrischen() {
         .catch(function (e) { kontoMelden(e.message, true); });
 }
 
-function kontoAnmeldungUebernehmen(adresse, j) {
-    konto = { token: j.token, adresse: adresse, ablauf: Date.now() + (j.gueltig || 0) * 1000 };
-    kontoSichern();
-    document.getElementById("kontoPasswort").value = "";
-    kontoZeigen();
-    kontoMelden("");
-    // Der Dienst ist mit dem Token neu zu pruefen - vorher fehlte vielleicht
-    // nur das Passwort.
-    rechner.bereit = false;
-    if (dienstAktiv()) dienstPruefen();
-    return ordnerAuffrischen();
-}
-
-function kontoAbmelden(grund) {
-    konto = { token: "", adresse: "", ablauf: 0 };
-    kontoSichern();
-    rechner.bereit = false;
-    document.getElementById("ordnerListe").innerHTML = "";
-    kontoZeigen();
-    kontoMelden(grund || "Abgemeldet.", !!grund);
-}
-
-function adresseAusFeld() {
-    var a = document.getElementById("kontoAdresse").value.trim().toLowerCase();
-    if (!HU_ADRESSE.test(a)) {
-        kontoMelden("Bitte eine Adresse der Humboldt-Universitaet angeben (endet auf hu-berlin.de).", true);
-        return null;
-    }
-    return a;
-}
-
-function passwortAnfordern() {
-    var a = adresseAusFeld();
-    if (!a) return Promise.resolve();
-    kontoMelden("Wird verschickt ...");
-    return kontoRufen({ aktion: "passwort_anfordern", adresse: a })
+function kontoAbmelden() {
+    return kontoRufen({ aktion: "abmelden" })
+        .catch(function () { /* das Cookie verfaellt ohnehin */ })
         .then(function () {
-            kontoMelden("Das Passwort ist unterwegs an " + a + ". Bitte im Postfach nachsehen " +
-                        "(auch im Spam) und unten eintragen.");
-            document.getElementById("kontoPasswort").focus();
-        })
-        .catch(function (e) { kontoMelden(e.message, true); });
+            try { sessionStorage.removeItem("molbau-adresse"); } catch (e) {}
+            konto = { an: false, adresse: "" };
+            ablage = null;
+            zurAnmeldung();
+        });
 }
 
-function anmelden() {
-    var a = adresseAusFeld();
-    if (!a) return Promise.resolve();
-    var pw = document.getElementById("kontoPasswort").value.trim();
-    if (!pw) { kontoMelden("Erst das Passwort aus der Mail eintragen.", true); return Promise.resolve(); }
-    kontoMelden("Anmeldung ...");
-    return kontoRufen({ aktion: "anmelden", adresse: a, passwort: pw })
-        .then(function (j) { return kontoAnmeldungUebernehmen(a, j); })
-        .catch(function (e) { kontoMelden(e.message, true); });
-}
-
-// Hat der Dienst Konten? Nur dann gibt es den Abschnitt. Unter file:// gibt
-// es keinen Dienst, und der Abschnitt bleibt unsichtbar.
+// Angemeldet? Das weiss nur der Dienst - er sieht das Cookie. Unter file://
+// gibt es keinen Dienst, und der Abschnitt bleibt unsichtbar.
 function kontenAuskunft() {
     if (!rechner.url) return Promise.resolve(false);
     return kontoRufen({ aktion: "konten_auskunft" })
         .then(function (j) {
-            document.getElementById("abschnittKonto").style.display = j.konten ? "" : "none";
-            if (j.konten && angemeldet()) ordnerAuffrischen();
-            return !!j.konten;
+            var adresse = "";
+            try { adresse = sessionStorage.getItem("molbau-adresse") || ""; } catch (e) {}
+            konto = { an: !!(j.konten && j.angemeldet), adresse: adresse };
+            kontoZeigen();
+            if (konto.an) {
+                // Mit der Anmeldung ist der Dienst neu zu pruefen - vorher
+                // fehlte vielleicht nur das Passwort.
+                rechner.bereit = false;
+                if (dienstAktiv()) dienstPruefen();
+                ordnerAuffrischen();
+            }
+            return konto.an;
         })
         .catch(function () { return false; });
 }
@@ -6129,9 +6058,6 @@ an("dienstPasswort", "input", function () {
 });
 an("btnDienstPruefen", "click", dienstPruefen);
 
-an("btnPasswortAnfordern", "click", passwortAnfordern);
-an("btnAnmelden", "click", anmelden);
-an("kontoPasswort", "keydown", function (ev) { if (ev.key === "Enter") anmelden(); });
 an("btnAbmelden", "click", function () { kontoAbmelden(); });
 an("btnOrdnerAuffrischen", "click", ordnerAuffrischen);
 an("ordnerExporte", "change", kontoZeigen);
@@ -6315,7 +6241,6 @@ if (location.protocol === "http:" || location.protocol === "https:") {
     rechner.url = "xtb.cgi";
     document.getElementById("dienstUrl").value = "xtb.cgi";
 }
-kontoLaden();
 kontoZeigen();
 kontenAuskunft();
 
@@ -6397,10 +6322,11 @@ window.molbau = {
     _rechnerZuruecksetzen: rechnerZuruecksetzen,
     _symboleZeichnen: symboleZeichnen,
     _konto: {
-        auskunft: kontenAuskunft, anfordern: passwortAnfordern, anmelden: anmelden,
-        abmelden: kontoAbmelden, auffrischen: ordnerAuffrischen,
+        auskunft: kontenAuskunft, abmelden: kontoAbmelden, auffrischen: ordnerAuffrischen,
         angemeldet: angemeldet, zugang: zugang, kopf: function () { return dienstKopf(); },
-        ablage: function () { return ablage; }
+        ablage: function () { return ablage; },
+        // Fuer die Pruefungen: wohin "zur Anmeldung" fuehrt, statt neu zu laden.
+        _zurAnmeldung: function (f) { zurAnmeldung = f; }
     },
     _ansichtAlsLeinwand: ansichtAlsLeinwand,
     _ablageSetzen: function (f) { ablage = f; },
