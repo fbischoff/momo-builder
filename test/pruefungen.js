@@ -1358,6 +1358,46 @@ block("Elementsymbole", function () {
     pruef("wieder eingeschaltet alle fuenf", sichtbare().length === 5);
 });
 
+// Bindungen nach Abstand: durchgezogen bis 1.5 r0, gestrichelt bis 2 r0,
+// darueber unsichtbar - die Bindung selbst bleibt dabei bestehen.
+block("Bindungsdarstellung nach Abstand", function () {
+    M.laden("2\n\nH 0 0 0\nH 0.74 0 0\n");
+    var bild = M._bindungsBild();
+    var r0 = bild.length ? bild[0].r0 : NaN;
+    pruef("H2 hat eine Bindung mit plausiblem r0", bild.length === 1 && r0 > 0.6 && r0 < 0.8,
+          "r0 = " + r0);
+    function strecken(faktor) {
+        var at = M.molekuel().atome;
+        at[0].x = 0; at[0].y = 0; at[0].z = 0;
+        at[1].x = faktor * r0; at[1].y = 0; at[1].z = 0;
+        M._positionenAktualisieren();
+        return M._bindungsBild()[0];
+    }
+    var b = strecken(1.0);
+    pruef("am Gleichgewicht durchgezogen", b.art === "voll" && b.voll === 2 && b.strich === 0,
+          JSON.stringify(b));
+    b = strecken(1.4);
+    pruef("bei 1.4 r0 noch durchgezogen", b.art === "voll" && b.voll > 0 && b.strich === 0,
+          JSON.stringify(b));
+    b = strecken(1.7);
+    pruef("bei 1.7 r0 gestrichelt", b.art === "strich" && b.voll === 0 && b.strich === 6,
+          JSON.stringify(b));
+    b = strecken(2.2);
+    pruef("bei 2.2 r0 nicht zu sehen, aber noch vorhanden",
+          b.art === "weg" && b.voll === 0 && b.strich === 0 && M.molekuel().bindungen.length === 1,
+          JSON.stringify(b));
+
+    // Die Schwingung und das Blaettern bewegen nur die Netze. Auch dann muss
+    // die Darstellung folgen, ohne dass die Atome sich bewegen.
+    strecken(1.0);
+    M._netzeSetzen([0, 0, 0, 1.8 * r0, 0, 0]);
+    b = M._bindungsBild()[0];
+    pruef("nur die Netze gestreckt: gestrichelt, Atome unberuehrt",
+          b.art === "strich" && Math.abs(M.molekuel().atome[1].x - r0) < 1e-9, JSON.stringify(b));
+    M._positionenAktualisieren();
+    pruef("zurueck auf die Atome: wieder durchgezogen", M._bindungsBild()[0].art === "voll");
+});
+
 block("Schwingungen", function () {
     pruef("Atommassen fuer alle 118 Elemente",
           Math.abs(M._masse(1) - 1.008) < 1e-9 && M._masse(118) === 294 &&

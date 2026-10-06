@@ -349,6 +349,7 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                     <tr><td>Klick ins Leere</td><td>setzt ein Atom des gewaehlten Elements</td></tr>
                     <tr><td>Klick auf ein Atom</td><td>macht daraus das gewaehlte Element</td></tr>
                     <tr><td>Rechtsklick auf Atom oder Bindung</td><td>loescht es (Atome samt ihrer Wasserstoffe)</td></tr>
+                    <tr><td>Gestrichelte Bindung</td><td>mehr als 1.5-mal so lang wie ueblich; ab dem Doppelten wird sie nicht mehr gezeigt (aber nicht geloescht)</td></tr>
                     <tr><td>Ziehen im Leeren</td><td>dreht die Ansicht</td></tr>
                     <tr><td>Atom zu Atom ziehen</td><td>erzeugt eine Bindung (nochmal: Ordnung hoeher)</td></tr>
                     <tr><td>Atom ins Leere ziehen</td><td>neues Atom, gleich gebunden</td></tr>
@@ -2518,6 +2519,18 @@ var MAT_AUSWAHL = new THREE.MeshPhongMaterial({ color: 0xffcc00, emissive: 0x554
 function kugelRadius(el) { return 0.25 * el.rKov + 0.16; }
 var BIND_RADIUS = 0.10;
 
+// Eine Bindung ist hier Topologie: sie bleibt, bis jemand sie loescht, und
+// das Kraftfeld haelt an ihr fest. Wie sie *aussieht*, entscheidet dagegen
+// der Abstand, und zwar in jedem Bild neu - beim Scan einer Dissoziation, beim
+// Blaettern durch die Kurve und in der Schwingung. Bezug ist der
+// UFF-Gleichgewichtsabstand dieser Bindung (r0Bindung):
+//   bis 1.5 r0   durchgezogen, wie gebaut
+//   bis 2.0 r0   gestrichelt, einstraengig - die Ordnung ist dann ohnehin Geschichte
+//   darueber     gar nicht
+var BIND_GESTRICHELT = 1.5;
+var BIND_WEG         = 2.0;
+var STRICHE_JE_HAELFTE = 3;
+
 function szeneLeeren() {
     while (wurzel.children.length) wurzel.remove(wurzel.children[0]);
     atomNetze = []; bindNetze = [];
@@ -2585,7 +2598,22 @@ function bindungBauen(b, nachb) {
             teile.push({ mesh: m, von: paar[0].id, nach: paar[1].id, versch: versch, quer: quer });
         });
     }
-    bindNetze.push({ id: b.id, teile: teile });
+    // Die Striche liegen von Anfang an bereit und werden nur ein- und
+    // ausgeblendet: ein Neuaufbau je Bild waere beim Scan Verschwendung.
+    var striche = [];
+    [[a1, a2], [a2, a1]].forEach(function (paar) {
+        for (var k = 0; k < STRICHE_JE_HAELFTE; k++) {
+            var m = new THREE.Mesh(ZYLINDER, materialFuer(ELEMENTE[paar[0].el].farbe));
+            m.userData = { typ: "bindung", id: b.id };
+            m.scale.x = m.scale.z = BIND_RADIUS * 0.6;
+            m.visible = false;
+            wurzel.add(m);
+            striche.push({ mesh: m, von: paar[0].id, nach: paar[1].id, k: k });
+        }
+    });
+    bindNetze.push({ id: b.id, a: b.a, b: b.b, teile: teile, striche: striche,
+                     r0: r0Bindung(ELEMENTE[a1.el], ELEMENTE[a2.el], b.ordnung),
+                     darstellung: "voll" });
     bindungenAusrichten(bindNetze[bindNetze.length - 1]);
 }
 
@@ -2596,14 +2624,56 @@ var tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpR = new THREE.Vec
 // Die Schwingungsanimation gibt eine eigene mit - sie bewegt nur die Netze,
 // nie die Atome: so kann eine ausgelenkte Geometrie nicht versehentlich in
 // einen Undo-Schritt, eine Datei oder eine Rechnung geraten.
+function bindungsDarstellung(d, r0) {
+    if (!(r0 > 0)) return "voll";
+    if (d > BIND_WEG * r0) return "weg";
+    if (d > BIND_GESTRICHELT * r0) return "strich";
+    return "voll";
+}
+
 function bindungenAusrichten(eintrag, lage) {
     lage = lage || atomNachId;
+    var pa = lage(eintrag.a), pb = lage(eintrag.b);
+    var art = "voll";
+    if (pa && pb) {
+        var dx = pa.x - pb.x, dy = pa.y - pb.y, dz = pa.z - pb.z;
+        art = bindungsDarstellung(Math.sqrt(dx * dx + dy * dy + dz * dz), eintrag.r0);
+    }
+    eintrag.darstellung = art;
+    if (art !== "voll") {
+        eintrag.teile.forEach(function (t) { t.mesh.visible = false; });
+        strichePlatzieren(eintrag, lage, art === "strich");
+        return;
+    }
+    strichePlatzieren(eintrag, lage, false);
     eintrag.teile.forEach(function (t) {
         var p1 = lage(t.von), p2 = lage(t.nach);
         if (!p1 || !p2) return;
         var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2, mz = (p1.z + p2.z) / 2;
         tmpA.set(p1.x + t.quer.x * t.versch, p1.y + t.quer.y * t.versch, p1.z + t.quer.z * t.versch);
         tmpB.set(mx + t.quer.x * t.versch,   my + t.quer.y * t.versch,   mz + t.quer.z * t.versch);
+        tmpR.subVectors(tmpB, tmpA);
+        var len = tmpR.length();
+        if (len < 1e-6) { t.mesh.visible = false; return; }
+        t.mesh.visible = true;
+        t.mesh.scale.y = len;
+        t.mesh.position.set((tmpA.x + tmpB.x) / 2, (tmpA.y + tmpB.y) / 2, (tmpA.z + tmpB.z) / 2);
+        t.mesh.quaternion.setFromUnitVectors(HOCH, tmpR.normalize());
+    });
+}
+
+// Jede Haelfte der gestreckten Bindung in STRICHE_JE_HAELFTE Stuecke, mit
+// gleich grossen Luecken dazwischen, in der Farbe ihres Atoms.
+function strichePlatzieren(eintrag, lage, zeigen) {
+    eintrag.striche.forEach(function (t) {
+        if (!zeigen) { t.mesh.visible = false; return; }
+        var p1 = lage(t.von), p2 = lage(t.nach);
+        if (!p1 || !p2) { t.mesh.visible = false; return; }
+        // Anteil an der ganzen Bindung, vom eigenen Atom aus gezaehlt.
+        var n = STRICHE_JE_HAELFTE, stueck = 0.5 / n;
+        var u0 = (t.k + 0.2) * stueck, u1 = (t.k + 0.8) * stueck;
+        tmpA.set(p1.x + (p2.x - p1.x) * u0, p1.y + (p2.y - p1.y) * u0, p1.z + (p2.z - p1.z) * u0);
+        tmpB.set(p1.x + (p2.x - p1.x) * u1, p1.y + (p2.y - p1.y) * u1, p1.z + (p2.z - p1.z) * u1);
         tmpR.subVectors(tmpB, tmpA);
         var len = tmpR.length();
         if (len < 1e-6) { t.mesh.visible = false; return; }
@@ -2768,6 +2838,9 @@ function treffer(ev) {
     var tr = strahl.intersectObjects(wurzel.children, false);
     for (var i = 0; i < tr.length; i++) {
         var u = tr[i].object.userData;
+        // Der Strahl trifft auch ausgeblendete Netze - eine nicht gezeigte
+        // Bindung soll aber keinen Klick abfangen.
+        if (!tr[i].object.visible) continue;
         if (u && u.typ) return { typ: u.typ, id: u.id, punkt: tr[i].point };
     }
     return null;
@@ -5906,6 +5979,16 @@ window.molbau = {
     _methodenListeAuffrischen: methodenListeAuffrischen,
     _rechnerZuruecksetzen: rechnerZuruecksetzen,
     _symboleZeichnen: symboleZeichnen,
+    _positionenAktualisieren: positionenAktualisieren,
+    _netzeSetzen: netzeSetzen,
+    // Darstellung jeder Bindung ("voll", "strich", "weg") samt sichtbarer Netze.
+    _bindungsBild: function () {
+        return bindNetze.map(function (e) {
+            return { id: e.id, r0: e.r0, art: e.darstellung,
+                     voll: e.teile.filter(function (t) { return t.mesh.visible; }).length,
+                     strich: e.striche.filter(function (t) { return t.mesh.visible; }).length };
+        });
+    },
     _dienstVerlauf: function (j) {
         var v = dienstVerlaufVerpacken(j);
         kurveSetzen(null, v ? v.verlauf : null, v ? v.bilder : null);
