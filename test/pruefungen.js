@@ -639,6 +639,30 @@ pruef("XYZ-Export Kopfzeile", xyz.split("\n")[0].trim() === "3", "'" + xyz.split
           Math.abs(numAbl - mid.mult[0]) / Math.abs(numAbl) < 0.02,
           "analytisch " + mid.mult[0].toFixed(4) + ", numerisch " + numAbl.toFixed(4));
 
+    // dE/dq in der Tabelle ist je Grad, nicht je Bogenmass, und stimmt mit
+    // der Steigung der Kurve selbst ueberein - derselben Rechnung, die die
+    // Seite fuer Scans vom Server macht. Bei 15 Grad Schritt und cos(3phi)
+    // hat die zentrale Differenz rund 10 Prozent Abschneidefehler.
+    pruef("dE/dq ist der Multiplikator, umgerechnet auf Grad",
+          sc.punkte.every(function (p) {
+              return Math.abs(p.dEdq - p.mult[0] * Math.PI / 180) < 1e-12; }),
+          "Punkt 1: " + sc.punkte[1].dEdq.toFixed(5) + " kcal/mol/Grad");
+    var fd = M._steigungAusKurve("dieder", sc.punkte.map(function (p) { return p.ist; }), E);
+    var groesste = 0, abw = 0;
+    sc.punkte.forEach(function (p, n) {
+        groesste = Math.max(groesste, Math.abs(p.dEdq));
+        if (n > 0 && n < N - 1) abw = Math.max(abw, Math.abs(fd[n] - p.dEdq));
+    });
+    pruef("dE/dq aus der Kurve stimmt mit dem Multiplikator ueberein", abw / groesste < 0.15,
+          "groesste Abweichung " + (100 * abw / groesste).toFixed(1) + " % des Groesstwerts");
+    var scheitel = M._scheitelSuchen(sc.punkte).map(function (n) { return sc.punkte[n].soll; });
+    // 360 Grad ist ebenfalls ekliptisch; ob der Endpunkt mitzaehlt, haengt
+    // am Vorzeichen eines dE/dq, das dort fast null ist.
+    function ekliptisch(g) { return [0, 120, 240, 360].some(function (e) { return Math.abs(g - e) < 1; }); }
+    pruef("Scheitel (dE/dq + nach -) liegen ekliptisch, 120 und 240 Grad dabei",
+          scheitel.every(ekliptisch) && scheitel.indexOf(120) >= 0 && scheitel.indexOf(240) >= 0,
+          scheitel.join(", ") + " Grad");
+
     // Vorwaerts und rueckwaerts muessen dieselbe Kurve geben
     M.laden("2\n\nC 0 0 0\nC 1.54 0 0\n"); M.absaettigen(); M.optimiere();
     var sr = M.scan([{ typ: "dieder", ids: dieder, wert: 0 }], 0, 360, 0, N, FEIN);
@@ -1301,6 +1325,23 @@ block("Rechendienst-Anbindung", function () {
     pruef("die Einheit steht am Scan und im CSV",
           scP.einheit === "kcal/mol" && /E_absolut_kcal_pro_mol/.test(scP.alsCsv()),
           scP.einheit + " | " + scP.alsCsv().split("\n")[1]);
+    // Vom Server kommt nur die Kurve; die Steigung rechnet die Seite selbst.
+    // Bei zwei Punkten ist das die Sekante, an beiden Enden gleich.
+    var sek = scP.punkte[1].E / (scP.punkte[1].ist - scP.punkte[0].ist);
+    pruef("Server-Scan: dE/dq aus der Kurve, in kcal/mol/Grad",
+          scP.punkte.every(function (p) { return Math.abs(p.dEdq - sek) < 1e-9; }) &&
+          /dE_dq_kcal_pro_mol_pro_Grad/.test(scP.alsCsv()),
+          scP.punkte[0].dEdq.toFixed(5) + " | " + scP.alsCsv().split("\n")[1]);
+    pruef("Server-Scan: die Tabelle zeigt dE/dq",
+          /dE\/dq \/ \(kcal\/mol\/Grad\)/.test(document.getElementById("tabelle").textContent) &&
+          document.querySelector("#tabelle tr[data-nr] td:nth-child(4)").textContent !== "-",
+          document.querySelector("#tabelle tr[data-nr] td:nth-child(4)").textContent);
+    // Eine Kurve mit Maximum in der Mitte, als waere sie vom Server gekommen.
+    pruef("Scheitel: hoeherer Punkt am Vorzeichenwechsel",
+          M._scheitelSuchen([{ E: 0, dEdq: 1 }, { E: 5, dEdq: 0.2 }, { E: 4, dEdq: -2 }])
+              .join() === "1");
+    pruef("Scheitel: ein Minimum ist keiner",
+          M._scheitelSuchen([{ E: 5, dEdq: -1 }, { E: 0, dEdq: 1 }]).length === 0);
     pruef("ohne Angabe bleibt es bei Hartree",
           Math.abs(M._dienstScanVerpacken({ trajektorie: TRAJ, sekunden: 0.1 }, 0, 0, 90)
                     .punkte[1].E - 25.0128) < 0.01,
@@ -1329,6 +1370,29 @@ block("Rechendienst-Anbindung", function () {
 // haengt alles, was auch fuer xtb und PM6 gilt: die Zahl der Moden, die
 // Trennung von Translation und Rotation, das Vorzeichen am Sattelpunkt, und
 // dass eine abgespielte Schwingung das Molekuel nicht veraendert.
+// dE/dq beim Winkel: intern rechnet der Optimierer mit cos(theta), gezeigt
+// wird je Grad. Gegen die Steigung der Kurve geprueft.
+block("dE/dq beim Winkelscan", function () {
+    var FEIN = 1e-4;
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    M.optimiere();
+    var id = M.molekuel().atome.map(function (a) { return a.id; });
+    var sc = M.scan([{ typ: "winkel", ids: [id[1], id[0], id[2]], wert: 90 }], 0, 90, 130, 9, FEIN);
+    var fd = M._steigungAusKurve("winkel", sc.punkte.map(function (p) { return p.ist; }),
+                                 sc.punkte.map(function (p) { return p.E; }));
+    var groesste = 0, abw = 0;
+    sc.punkte.forEach(function (p, n) {
+        groesste = Math.max(groesste, Math.abs(p.dEdq));
+        if (n > 0 && n < sc.punkte.length - 1) abw = Math.max(abw, Math.abs(fd[n] - p.dEdq));
+    });
+    pruef("Winkel: dE/dq je Grad stimmt mit der Kurve", groesste > 0 && abw / groesste < 0.05,
+          "groesste Abweichung " + (100 * abw / groesste).toFixed(2) + " %, Groesstwert " +
+          groesste.toFixed(3) + " kcal/mol/Grad");
+    pruef("Winkel: Vorzeichen vom Minimum weg richtig",
+          sc.punkte[0].dEdq < 0 && sc.punkte[sc.punkte.length - 1].dEdq > 0,
+          sc.punkte[0].dEdq.toFixed(3) + " ... " + sc.punkte[sc.punkte.length - 1].dEdq.toFixed(3));
+});
+
 // Elementsymbole im Bild: ein Knoten je Atom, mit dem Schalter weg, und sie
 // folgen den Netzen - also auch einer Schwingung, die die Atome nicht anfasst.
 block("Elementsymbole", function () {

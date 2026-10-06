@@ -241,6 +241,7 @@ td.imag { color: #c0392b; font-weight: 600; }
 #tabelle th, #tabelle td { padding: 2px 12px 2px 0; text-align: right; }
 #tabelle th { color: #6b7680; font-weight: 600; border-bottom: 1px solid #d8dde1; }
 #tabelle td.nk { color: #c0392b; }
+#tabelle tr.scheitel td { font-weight: 600; }
 
 /* ---- Statuszeile ---- */
 #statuszeile {
@@ -2441,6 +2442,66 @@ Scan.prototype.einSchritt = function () {
     return false;
 };
 
+// Steigung der Scankurve dE/dq in den Einheiten der Anzeige: kcal/mol/A
+// beim Abstand, kcal/mol/Grad bei Winkel und Dieder. Der Optimierer liefert
+// sie als Lagrange-Multiplikator, aber je *innerer* Koordinate - und die ist
+// beim Winkel cos(theta), beim Dieder das Bogenmass. Ungewandelt hiesse
+// dieselbe Spalte bei jedem Typ etwas anderes, und mit dem Server, der nur
+// die Kurve liefert, waere sie nicht vergleichbar.
+//   Winkel: dE/dtheta = dE/dcos(theta) * (-sin theta)
+function steigungNachAussen(typ, mult, anzeige) {
+    if (mult === undefined || mult === null || isNaN(mult)) return null;
+    var grad = Math.PI / 180;
+    if (typ === "abstand") return mult;
+    if (typ === "winkel")  return -mult * Math.sin(anzeige * grad) * grad;
+    return mult * grad;
+}
+
+// Dieselbe Steigung aus der Kurve selbst, fuer Scans vom Server: zentrale
+// Differenzen fuer ungleiche Abstaende (die Ist-Werte treffen das Soll nicht
+// ganz), einseitig an den Enden. Beim Dieder ueber die Naht bei +-180 Grad
+// hinweg gemessen.
+function steigungAusKurve(typ, xs, Es) {
+    var n = xs.length, raus = [];
+    function dx(a, b) {
+        var d = b - a;
+        if (typ === "dieder") d = ((d + 180) % 360 + 360) % 360 - 180;
+        return d;
+    }
+    for (var i = 0; i < n; i++) {
+        var w = null;
+        if (n >= 2) {
+            if (i === 0 || i === n - 1) {
+                var a = i === 0 ? 0 : n - 2, h = dx(xs[a], xs[a + 1]);
+                if (Math.abs(h) > 1e-9) w = (Es[a + 1] - Es[a]) / h;
+            } else {
+                var h1 = dx(xs[i - 1], xs[i]), h2 = dx(xs[i], xs[i + 1]);
+                if (Math.abs(h1) > 1e-9 && Math.abs(h2) > 1e-9 && Math.abs(h1 + h2) > 1e-9) {
+                    w = (h1 * h1 * (Es[i + 1] - Es[i]) + h2 * h2 * (Es[i] - Es[i - 1])) /
+                        (h1 * h2 * (h1 + h2));
+                }
+            }
+        }
+        raus.push(w);
+    }
+    return raus;
+}
+
+// Wo dE/dq von + nach - wechselt, liegt zwischen zwei Punkten ein Maximum
+// entlang des Weges - der Kandidat fuer einen Uebergangszustand. Markiert
+// wird der hoehere der beiden. (Ein Scan haelt alle anderen Freiheitsgrade im
+// Minimum; ob der Punkt wirklich ein Sattelpunkt ist, sagt erst eine
+// Frequenzrechnung dort: genau eine imaginaere Schwingung.)
+function scheitelSuchen(punkte) {
+    var raus = [];
+    for (var i = 0; i + 1 < punkte.length; i++) {
+        var a = punkte[i].dEdq, b = punkte[i + 1].dEdq;
+        if (a === null || b === null || a === undefined || b === undefined) continue;
+        if (a > 0 && b < 0) raus.push(punkte[i].E >= punkte[i + 1].E ? i : i + 1);
+    }
+    return raus;
+}
+
 Scan.prototype.punktSichern = function (konvergiert) {
     var z = this.zwaenge[this.nr];
     var k = koordinateAusIds(z.ids);
@@ -2450,6 +2511,7 @@ Scan.prototype.punktSichern = function (konvergiert) {
         ist:  k ? k.anzeige : NaN,
         E:    this.lauf.E,
         mult: this.lauf.mult.slice(),
+        dEdq: k ? steigungNachAussen(z.typ, this.lauf.mult[0], k.anzeige) : null,
         schritte: this.lauf.schritt,
         konvergiert: !!konvergiert
     });
@@ -2466,10 +2528,10 @@ Scan.prototype.alsCsv = function () {
     var z = this.zwaenge[this.nr];
     var einheit = z.typ === "abstand" ? "A" : "Grad";
     var zeilen = ["# Scan ueber " + z.typ + " (" + einheit + ")",
-                  "soll;ist;E_kcal_pro_mol;dE_dq;schritte;konvergiert"];
+                  "soll;ist;E_kcal_pro_mol;dE_dq_kcal_pro_mol_pro_" + einheit + ";schritte;konvergiert"];
     this.punkte.forEach(function (p) {
         zeilen.push([p.soll.toFixed(6), p.ist.toFixed(6), p.E.toFixed(6),
-                     (p.mult[0] === undefined ? "" : p.mult[0].toFixed(6)),
+                     (p.dEdq === null || p.dEdq === undefined ? "" : p.dEdq.toFixed(6)),
                      p.schritte, p.konvergiert ? "ja" : "nein"].join(";"));
     });
     return zeilen.join("\n") + "\n";
@@ -4213,7 +4275,7 @@ function dienstScanVerpacken(j, nr, von, bis) {
         // Differenz ist zwischen den Methoden ueberhaupt vergleichbar - xtb
         // gibt eine Gesamtenergie, MOPAC eine Bildungsenthalpie.
         var Erel = (b.E0 - minE) * faktor;
-        punkte.push({ soll: soll, ist: ist, E: Erel, Eabs: b.E0, mult: [],
+        punkte.push({ soll: soll, ist: ist, E: Erel, Eabs: b.E0, mult: [], dEdq: null,
                       schritte: null, konvergiert: true });
         posBilder.push({ schritt: i, E: Erel, pos: b.pos });
         var zeilen = [String(molekuel.atome.length),
@@ -4226,6 +4288,12 @@ function dienstScanVerpacken(j, nr, von, bis) {
         xyzBilder.push(zeilen.join("\n") + "\n");
     });
 
+    // Der Server liefert nur die Kurve, keinen Multiplikator - die Steigung
+    // kommt deshalb aus den Energien selbst.
+    var steig = steigungAusKurve(z.typ, punkte.map(function (p) { return p.ist; }),
+                                 punkte.map(function (p) { return p.E; }));
+    punkte.forEach(function (p, i) { p.dEdq = steig[i]; });
+
     return {
         punkte: punkte, posBilder: posBilder, bilder: xyzBilder,
         zwaenge: [{ typ: z.typ, ids: z.ids }], nr: 0, n: punkte.length,
@@ -4235,10 +4303,12 @@ function dienstScanVerpacken(j, nr, von, bis) {
             var e = z.typ === "abstand" ? "A" : "Grad";
             var r = ["# " + antwortMethode(j) + umgebungText(j.loesungsmittel, j.methode) +
                      " relaxed scan ueber " + z.typ + " (" + e + ")",
-                     "soll;ist;E_rel_kcal_pro_mol;E_absolut_" + einheit.replace("/", "_pro_")];
+                     "soll;ist;E_rel_kcal_pro_mol;E_absolut_" + einheit.replace("/", "_pro_") +
+                     ";dE_dq_kcal_pro_mol_pro_" + e];
             punkte.forEach(function (p) {
                 r.push([p.soll.toFixed(6), p.ist.toFixed(6),
-                        p.E.toFixed(6), p.Eabs.toFixed(8)].join(";"));
+                        p.E.toFixed(6), p.Eabs.toFixed(8),
+                        p.dEdq === null ? "" : p.dEdq.toFixed(6)].join(";"));
             });
             return r.join("\n") + "\n";
         }
@@ -5156,6 +5226,7 @@ function scanDaten(sc, geplant) {
         punkte: sc.punkte.map(function (p) {
             return { x: p.soll, y: p.E, ok: p.konvergiert };
         }),
+        scheitel: scheitelSuchen(sc.punkte),
         xText: MESS_NAME[z.typ] + " / " + (z.typ === "abstand" ? "A" : "Grad"),
         yText: "E / (kcal/mol)",
         marker: (geplant || sc.punkte.length) <= 60
@@ -5397,6 +5468,17 @@ function graphZeichnen() {
         });
     }
 
+    // Scheitel (dE/dq wechselt von + nach -): ein Dreieck ueber dem Punkt.
+    // Form statt Farbe, wie beim nicht konvergierten Punkt.
+    (d.scheitel || []).forEach(function (n) {
+        var p = d.punkte[n];
+        if (!p) return;
+        var sx = px(p.x), sy = py(p.y) - 10;
+        c.beginPath();
+        c.moveTo(sx, sy - 7); c.lineTo(sx - 5, sy + 1); c.lineTo(sx + 5, sy + 1); c.closePath();
+        c.fillStyle = GRAPH_TEXT; c.fill();
+    });
+
     // Fadenkreuz beim Ueberfahren: senkrechte Hilfslinie am naechsten Punkt.
     if (fadenkreuz >= 0 && fadenkreuz < d.punkte.length) {
         var pf = d.punkte[fadenkreuz];
@@ -5443,13 +5525,20 @@ function tabelleZeichnen() {
     if (letzterScan && letzterScan.punkte.length) {
         var z = letzterScan.zwaenge[letzterScan.nr];
         var einheit = z.typ === "abstand" ? "A" : "Grad";
+        var scheitel = scheitelSuchen(letzterScan.punkte);
         h = "<table><thead><tr><th>Soll / " + einheit + "</th><th>Ist / " + einheit +
-            "</th><th>E / (kcal/mol)</th><th>dE/dq</th><th>Schritte</th><th>konvergiert</th>" +
+            "</th><th>E / (kcal/mol)</th><th title=\"Steigung der Kurve. Wechselt sie von + nach -, " +
+            "liegt dort ein Maximum entlang des Weges (markiert).\">dE/dq / (kcal/mol/" + einheit +
+            ")</th><th>Schritte</th><th>konvergiert</th>" +
             "</tr></thead><tbody>";
         letzterScan.punkte.forEach(function (p, n) {
-            h += '<tr data-nr="' + n + '"><td>' + p.soll.toFixed(3) + "</td><td>" +
+            var istScheitel = scheitel.indexOf(n) >= 0;
+            h += '<tr data-nr="' + n + '"' + (istScheitel ? ' class="scheitel" title="dE/dq wechselt hier das ' +
+                 'Vorzeichen: Maximum entlang des Weges, Kandidat fuer einen Uebergangszustand"' : "") +
+                 "><td>" + p.soll.toFixed(3) + "</td><td>" +
                  p.ist.toFixed(3) + "</td><td>" + p.E.toFixed(4) + "</td><td>" +
-                 (p.mult[0] === undefined ? "-" : p.mult[0].toFixed(3)) +
+                 (p.dEdq === null || p.dEdq === undefined ? "-" : p.dEdq.toFixed(3)) +
+                 (istScheitel ? " &#9650;" : "") +
                  "</td><td>" + (p.schritte === null ? "-" : p.schritte) +
                  "</td><td" + (p.konvergiert ? "" : ' class="nk"') +
                  ">" + (p.konvergiert ? "ja" : "nein") + "</td></tr>";
@@ -5979,6 +6068,8 @@ window.molbau = {
     _methodenListeAuffrischen: methodenListeAuffrischen,
     _rechnerZuruecksetzen: rechnerZuruecksetzen,
     _symboleZeichnen: symboleZeichnen,
+    _steigungAusKurve: steigungAusKurve,
+    _scheitelSuchen: scheitelSuchen,
     _positionenAktualisieren: positionenAktualisieren,
     _netzeSetzen: netzeSetzen,
     // Darstellung jeder Bindung ("voll", "strich", "weg") samt sichtbarer Netze.
