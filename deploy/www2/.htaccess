@@ -84,9 +84,9 @@ AddHandler cgi-script .cgi
 # Fehlt die Datei, weist der Dienst jede Anfrage ab.
 
 # --- Zugangsschutz fuer die ganze Seite (normalerweise nicht noetig) ----------
-# Anders als der Analysis-Trainer spricht diese Seite keinen Endpunkt an und
-# verarbeitet keine Daten: alles laeuft im Browser, es geht nichts an den
-# Server zurueck. Ein Passwort ist deshalb nicht erforderlich.
+# Die Seite selbst laeuft im Browser; an den Server gehen nur Rechenauftraege
+# und - fuer angemeldete Nutzer - deren Exporte (xtb.cgi, konten.py). Ein
+# Passwort fuer die ganze Seite ist deshalb nicht erforderlich.
 #
 # Falls die Seite trotzdem nicht oeffentlich sein soll, die vier Zeilen
 # entkommentieren; deploy.sh setzt __HTPASSWD__ beim Hochladen ein.

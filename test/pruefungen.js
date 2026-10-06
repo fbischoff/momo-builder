@@ -1765,6 +1765,100 @@ block("Optimierungsverlauf vom Server", function () {
     });
 })();
 
+// ---- Anmeldung und eigener Ordner, gegen einen nachgebauten Dienst ----
+// Asynchron (fetch, FileReader), aber fertig, lange bevor die Fingerbedienung
+// unten nach 800 ms fertig() ruft.
+(function () {
+    var K = M._konto, R = M._rechner(), echt = window.fetch, urlVorher = R.url;
+    var rufe = [], ordner = [];
+    function antwort(status, obj) {
+        return Promise.resolve(new Response(JSON.stringify(obj),
+            { status: status, headers: { "content-type": "application/json" } }));
+    }
+    window.fetch = function (url, opt) {
+        var a = JSON.parse((opt && opt.body) || "{}"), tok = opt && opt.headers["X-Molbau-Token"];
+        rufe.push({ aktion: a.aktion, token: tok });
+        switch (a.aktion) {
+            case "konten_auskunft":    return antwort(200, { ok: true, konten: true });
+            case "passwort_anfordern": return antwort(200, { ok: true, verschickt: true });
+            case "anmelden":
+                return a.passwort === "abcd-efgh-jkmn"
+                    ? antwort(200, { ok: true, token: "v1.T", gueltig: 3600 })
+                    : antwort(401, { ok: false, fehler: "Adresse oder Passwort stimmen nicht." });
+            case "ablegen":
+                if (tok !== "v1.T") return antwort(401, { ok: false, fehler: "Nicht angemeldet" });
+                ordner.push({ name: a.name, groesse: atob(a.inhalt).length, zeit: 1800000000 });
+                return antwort(200, { ok: true, name: a.name });
+            case "liste": return antwort(200, { ok: true, dateien: ordner });
+        }
+        return antwort(400, { ok: false, fehler: "unbekannt" });
+    };
+    function feld(id, wert) { document.getElementById(id).value = wert; }
+    function sichtbar(id) { return document.getElementById(id).style.display !== "none"; }
+    function status() { return document.getElementById("kontoStatus").textContent; }
+    function zurueck() { window.fetch = echt; R.url = urlVorher; K.abmelden(); }
+
+    R.url = "xtb.cgi";
+    R.passwort = "";
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    K.auskunft()
+        .then(function (da) {
+            pruef("Anmeldung: Abschnitt erscheint, wenn der Dienst Konten hat",
+                  da && sichtbar("abschnittKonto"));
+            feld("kontoAdresse", "jemand@evilhu-berlin.de");
+            return K.anfordern();
+        })
+        .then(function () {
+            pruef("Anmeldung: fremde Domain gar nicht erst geschickt",
+                  !rufe.some(function (r) { return r.aktion === "passwort_anfordern"; }) &&
+                  /hu-berlin\.de/.test(status()), status());
+            feld("kontoAdresse", "Test.Person@hu-berlin.de");
+            return K.anfordern();
+        })
+        .then(function () {
+            pruef("Anmeldung: Passwort angefordert",
+                  rufe.some(function (r) { return r.aktion === "passwort_anfordern"; }) &&
+                  /unterwegs an test\.person@hu-berlin\.de/.test(status()), status());
+            feld("kontoPasswort", "falsch");
+            return K.anmelden();
+        })
+        .then(function () {
+            pruef("Anmeldung: falsches Passwort bleibt abgemeldet",
+                  !K.angemeldet() && /stimmen nicht/.test(status()), status());
+            feld("kontoPasswort", "abcd-efgh-jkmn");
+            return K.anmelden();
+        })
+        .then(function () {
+            pruef("Anmeldung: angemeldet, Passwortfeld des Dienstes verschwindet",
+                  K.angemeldet() && sichtbar("kontoAn") && !sichtbar("kontoAus") &&
+                  !sichtbar("zeilePasswort"));
+            pruef("Anmeldung: das Token ersetzt beim Rechnen das Passwort",
+                  K.zugang() && K.kopf()["X-Molbau-Token"] === "v1.T" && !K.kopf()["X-Molbau-Passwort"]);
+            pruef("Anmeldung: Exporte gehen in den Ordner", typeof K.ablage() === "function");
+            document.getElementById("btnXyz").click();
+            return new Promise(function (fertig) { setTimeout(fertig, 150); });
+        })
+        .then(function () {
+            pruef("Ordner: XYZ speichern landet dort, mit Token",
+                  ordner.length === 1 && /\.xyz$/.test(ordner[0].name) &&
+                  rufe.some(function (r) { return r.aktion === "ablegen" && r.token === "v1.T"; }),
+                  JSON.stringify(ordner));
+            pruef("Ordner: die Liste zeigt die Datei",
+                  document.querySelectorAll("#ordnerListe button[data-holen]").length === 1,
+                  document.getElementById("ordnerListe").textContent.slice(0, 60));
+            var h = document.getElementById("ordnerExporte");
+            h.checked = false; h.dispatchEvent(new Event("change"));
+            pruef("Ordner: abgehakt geht es wieder in den Download", K.ablage() === null);
+            h.checked = true; h.dispatchEvent(new Event("change"));
+            K.abmelden();
+            pruef("Abmelden: kein Token, keine Ablage, Passwortfeld zurueck",
+                  !K.angemeldet() && K.ablage() === null && sichtbar("zeilePasswort") &&
+                  !K.kopf()["X-Molbau-Token"]);
+            zurueck();
+        })
+        .catch(function (e) { pruef("Anmeldung (Ausnahme)", false, e.message); zurueck(); });
+})();
+
 // ---- Fingerbedienung ----
 // Auf dem iPad liess sich kein Atom setzen. Drei Ursachen, alle hier abgedeckt:
 // die Zugschwelle war auf Mauswerte gestellt, pointercancel wurde nicht

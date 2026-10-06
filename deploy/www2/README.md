@@ -36,7 +36,9 @@ ausliefert. Hier ist es weniger, aber nicht mehr nichts:
 - **Die Seite selbst ist statisch.** Zeichnen, Kraftfeld, Optimieren, Scannen,
   Export - alles im Browser. Wer nur damit arbeitet, spricht keinen Endpunkt
   an, und es entsteht kein personenbezogenes Datum, nicht einmal ein
-  Pseudonym.
+  Pseudonym. Das gilt nicht mehr fuer die, die sich **anmelden** (siehe
+  "Anmeldung und eigener Ordner"): fuer sie entsteht ein Pseudonym und ein
+  Ordner mit ihren Dateien.
 - **Der Rechendienst ist es nicht.** `xtb.cgi` startet ein Programm auf einem
   Server, der zwanzig anderen Einrichtungen gehoert. Deshalb hat er ein
   Passwort (sonst waere es ein offener Rechenzugang unter HU-Namen) und enge
@@ -243,6 +245,55 @@ und heraus kommt weniger als die halbe Barriere. Das haengt an der
 Zwangsbedingung, nicht am Programm - RHF, UHF, CI und DFT zeigen es alle
 gleichermassen.
 
+## Anmeldung und eigener Ordner
+
+Wer sich mit einer Adresse `@hu-berlin.de` (auch Unterdomains) anmeldet,
+bekommt einen Ordner auf dem Server. Die Exportknoepfe der Seite legen ihre
+Dateien dann dort ab statt im Download, "Meine Dateien" holt sie wieder.
+Rechnen geht mit der Anmeldung ohne das gemeinsame Passwort. Das Modul ist
+`konten.py`, die Pruefungen `test/konten_pruefen.py`.
+
+```
+Adresse --> Passwort per Mail (sendmail) --> Anmeldung (Token, 12 h) --> Ordner
+```
+
+**Was gespeichert wird, und was nicht:**
+
+| | |
+|---|---|
+| die Adresse | **nirgends.** Kontodatei und Ordner heissen nach HMAC(Pfeffer, Adresse). Im Klartext existiert sie nur waehrend der Anfrage, die das Passwort verschickt - und im Mailprotokoll des Servers, das wir nicht in der Hand haben |
+| das Passwort | als PBKDF2-Ableitung. Ein neu angefordertes gilt zusaetzlich zum alten, bis es benutzt wird |
+| die Dateien | **unverschluesselt** in `~/molbau-daten/ordner/<kennung>/` |
+| Aufbewahrung | nie benutzte Konten 7 Tage, sonst 180 Tage nach der letzten Anmeldung - dann Konto samt Ordner weg |
+
+Ein blosser SHA-256 der Adresse reichte nicht: HU-Adressen sind erratbar.
+Der Pfeffer (`~/molbau-daten/.pfeffer`, vom CGI beim ersten Aufruf
+angelegt) macht das Zurueckrechnen ohne ihn unmoeglich.
+
+**Die Grenze dieses Schutzes:** das CGI laeuft als `webserv`, wie die CGIs
+der anderen Einrichtungen auf www2 (kein cgiwrap). Was es lesen kann -
+Pfeffer, Kontodateien, Ordner -, koennen sie auch lesen. Der Pfeffer schuetzt
+gegen ein Leck nach aussen, nicht gegen die Mitbewohner auf dem Server. Das
+ist bekannt und so entschieden; die Seite sagt es neben dem Anmeldeformular.
+
+**Grenzen:** eine Mail je Adresse in zehn Minuten, dreissig je Stunde fuer
+alle. Je Datei 1.4 MB, je Ordner 50 MB und 200 Dateien; png, csv, xyz, txt.
+
+**Wo es liegt:** `~/molbau-daten/`, nicht im Webverzeichnis - `deploy.sh
+--clean` raeumt dort alles weg, was nicht hochgeladen wird. `deploy.sh` legt
+die Ablage an (Rechte 0733: `webserv` darf anlegen, nicht auflisten), sperrt
+sie mit derselben `.htaccess` wie `~/xtb/` und misst von aussen nach - mit
+`sonde.txt`, einer gewoehnlichen Datei, die die Punktdateisperre nicht
+erfasst. Ist sie abrufbar, bricht `deploy.sh` ab. Geloescht wird dort von
+`deploy.sh` nie etwas.
+
+Absender der Mail: ohne weiteres setzt sendmail `webserv@...`. Ein anderer
+Absender: `MOLBAU_MAIL_VON` in `xtb.cgi` setzen.
+
+Ganz abschalten: `~/molbau-daten/` umbenennen. Die Seite zeigt den
+Abschnitt "Anmeldung" dann nicht mehr; Rechnen mit dem gemeinsamen Passwort
+geht weiter.
+
 ## Aenderungen einspielen
 
 ```bash
@@ -264,7 +315,9 @@ Danach misst es von aussen nach:
 | `vendor/three.min.js` 200 und > 100 kB | die haeufigste Art, das kaputtzumachen: three.js nicht mit hochgeladen. Die Seite laedt dann, aber die 3D-Flaeche bleibt leer. |
 | `beispiele/wasser.xyz` 200 | nur ein Hinweis, nicht kritisch |
 | `.molbau-passwort-hash` 403/404 | die Punktdateisperre ist das einzige, was die Ableitung vom Netz trennt |
-| `rechen_kern.py` 403/404 | ohne die `<Files>`-Sperre liefert Apache den Rechenkern als Klartext aus |
+| `rechen_kern.py`, `konten.py` 403/404 | ohne die `<Files>`-Sperre liefert Apache die Module als Klartext aus |
+| `molbau-daten/sonde.txt` und Co. 403/404 | **Abbruchgrund**: dort liegen die Dateien der Nutzer und der Pfeffer |
+| `konten_auskunft` sagt `"konten": true` | das CGI findet `~/molbau-daten/` |
 | `xtb.cgi` 401 **ohne** `WWW-Authenticate` | mit dem Header oeffnet der Browser seinen eigenen Anmeldedialog, und die Seite kann nichts dazu sagen |
 | `xtb.cgi` nicht 503 | 503 heisst: xtb fehlt auf dem Server |
 
@@ -282,6 +335,8 @@ bleibt immer verschont.
 | alte Fassung im Browser | Strg+Umschalt+R. Die `.htaccess` setzt fuer `index.html` bereits Cache-Dauer 0, fuer `three.min.js` bewusst 30 Tage |
 | "Dienst ist noch nicht eingerichtet", mit Pfadliste | `~/.molbau-passwort-hash` fehlt oder ist nicht lesbar: `xtb-installieren.sh --passwort`. Die Liste sagt zu jedem Pfad, ob die Datei fehlt, da aber unlesbar ist, oder ob das CGI nicht einmal in das Verzeichnis kommt - drei Ursachen, die sich sonst nicht unterscheiden lassen |
 | HTTP 503 vom Rechendienst, mit Pfadliste | xtb fehlt oder ist fuer `webserv` nicht ausfuehrbar: `xtb-installieren.sh` |
+| Kein Abschnitt "Anmeldung" auf der Seite | das CGI findet `~/molbau-daten/` nicht, oder `konten.py` fehlt neben `xtb.cgi`: `deploy.sh` |
+| "Die Mail konnte nicht verschickt werden (sendmail N)" | sendmail laeuft als `webserv` nicht durch - auf der Konsole `echo test \| /usr/sbin/sendmail -v adresse` probieren |
 | "Der Rechner ist ausgelastet" | beide Plaetze belegt. Die Schleuse wartet bis zu 60 s auf einen freien |
 | Zeitgrenze ueberschritten | 60 s sind hier eine Notbremse, kein Budget. Weniger Atome oder weniger Scanpunkte |
 
