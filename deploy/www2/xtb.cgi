@@ -138,6 +138,86 @@ def kern_laden():
     return m
 
 
+# --- Anmeldung und eigener Ordner (konten.py) --------------------------------
+# Die Ablage liegt NICHT im Webverzeichnis: deploy.sh --clean raeumt dort
+# alles weg, was nicht mit hochgeladen wird. Sie liegt daneben im Home, wie
+# ~/xtb/, eingerichtet und gesperrt von deploy.sh. Fehlt sie, gibt es keine
+# Anmeldung - das Rechnen mit dem gemeinsamen Passwort geht trotzdem.
+DATEN, DATEN_VERSUCHT = (os.environ["MOLBAU_DATEN"], []) if os.environ.get("MOLBAU_DATEN") \
+    else suchen("molbau-daten")
+
+
+_KONTEN = []
+
+
+def konten_laden():
+    """(Konten-Objekt, Modul), oder (None, None), wenn die Ablage nicht
+    eingerichtet ist. Einmal je Anfrage geladen."""
+    if _KONTEN:
+        return _KONTEN[0]
+    raus = (None, None)
+    pfad = os.path.join(HIER, "konten.py")
+    if DATEN and os.path.isdir(DATEN) and os.path.exists(pfad):
+        spec = importlib.util.spec_from_file_location("konten", pfad)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        raus = (m.Konten(DATEN, von=os.environ.get("MOLBAU_MAIL_VON") or None), m)
+    _KONTEN.append(raus)
+    return raus
+
+
+def seite_url():
+    """Adresse der Seite, fuer die Mail. Aus dem, was Apache mitgibt."""
+    host = os.environ.get("HTTP_HOST", "")
+    weg = os.path.dirname(os.environ.get("SCRIPT_NAME", "")).rstrip("/") + "/"
+    return ("https://%s%s" % (host, weg)) if host else ""
+
+
+def mitgeschicktes_token():
+    return os.environ.get("HTTP_X_MOLBAU_TOKEN") or None
+
+
+def roh_antworten(daten, typ, name):
+    """Eine Datei statt JSON - fuer Herunterladen und ZIP."""
+    sys.stdout.write("Status: 200 OK\r\n")
+    sys.stdout.write("Content-Type: %s\r\n" % typ)
+    sys.stdout.write("Content-Disposition: attachment; filename=\"%s\"\r\n" % name)
+    sys.stdout.write("Cache-Control: no-store\r\n")
+    sys.stdout.write("Content-Length: %d\r\n\r\n" % len(daten))
+    sys.stdout.flush()
+    sys.stdout.buffer.write(daten)
+    sys.stdout.buffer.flush()
+
+
+def konto_beantworten(auftrag):
+    K, modul = konten_laden()
+    if not K:
+        if auftrag.get("aktion") == "konten_auskunft":
+            antworten({"ok": True, "konten": False})
+        else:
+            antworten({"ok": False, "fehler": "Die Anmeldung ist auf diesem Server "
+                       "nicht eingerichtet (deploy/www2/deploy.sh legt ~/molbau-daten/ an)."},
+                      "503 Service Unavailable")
+        return
+    try:
+        r = K.bearbeiten(auftrag, mitgeschicktes_token(), seite_url())
+    except modul.KontoFehler as e:
+        antworten({"ok": False, "fehler": str(e)}, e.status)
+        return
+    if isinstance(r, tuple):
+        roh_antworten(*r)
+    else:
+        antworten(r)
+
+
+def token_gilt():
+    t = mitgeschicktes_token()
+    if not t:
+        return False
+    K, _ = konten_laden()
+    return bool(K and K.token_pruefen(t))
+
+
 def antworten(obj, status="200 OK"):
     text = json.dumps(obj)
     sys.stdout.write("Status: %s\r\n" % status)
@@ -286,8 +366,34 @@ def anmeldung_pruefen():
 def main():
     art = os.environ.get("REQUEST_METHOD", "GET").upper()
 
+    # Der Rumpf wird zuerst gelesen: ob eine Anfrage ueberhaupt eine
+    # Anmeldung braucht, steht darin. Passwort anfordern und Anmelden gehen
+    # ohne - sonst kaeme niemand je zu einem Passwort.
+    auftrag = None
+    if art == "POST":
+        try:
+            laenge = int(os.environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            laenge = 0
+        if laenge <= 0 or laenge > MAX_ANFRAGE:
+            antworten({"ok": False, "fehler": "Anfrage fehlt oder ist zu gross"},
+                      "413 Payload Too Large")
+            return
+        try:
+            auftrag = json.loads(sys.stdin.read(laenge) or "{}")
+        except ValueError:
+            auftrag = None
+        if not isinstance(auftrag, dict):
+            antworten({"ok": False, "fehler": "Der Auftrag ist kein gueltiges JSON-Objekt"},
+                      "400 Bad Request")
+            return
+        if auftrag.get("aktion"):
+            konto_beantworten(auftrag)
+            return
+
+    # Rechnen: wer angemeldet ist, braucht das gemeinsame Passwort nicht.
     # Bewusst OHNE WWW-Authenticate antworten (siehe Kopftext).
-    grund = anmeldung_pruefen()
+    grund = None if token_gilt() else anmeldung_pruefen()
     if grund:
         antworten({"ok": False, "anmeldung": True, "fehler": grund},
                   "401 Unauthorized")
@@ -334,24 +440,9 @@ def main():
         return
 
     try:
-        laenge = int(os.environ.get("CONTENT_LENGTH") or 0)
-    except ValueError:
-        laenge = 0
-    if laenge <= 0 or laenge > MAX_ANFRAGE:
-        antworten({"ok": False, "fehler": "Anfrage fehlt oder ist zu gross"},
-                  "413 Payload Too Large")
-        return
-
-    try:
-        auftrag = json.loads(sys.stdin.read(laenge) or "{}")
-        if not isinstance(auftrag, dict):
-            raise kern.Fehler("Auftrag muss ein JSON-Objekt sein")
         antworten(kern.rechnen(auftrag))
     except kern.Fehler as e:
         antworten({"ok": False, "fehler": str(e)})
-    except ValueError:
-        antworten({"ok": False, "fehler": "Der Auftrag ist kein gueltiges JSON"},
-                  "400 Bad Request")
     except subprocess.TimeoutExpired:
         antworten({"ok": False,
                    "fehler": "Zeitgrenze von %d s ueberschritten. Auf einem "

@@ -67,6 +67,11 @@ if ! python3 test/kern_pruefen.py | tail -2; then
     echo "  Pruefungen des Rechenkerns fehlgeschlagen - nicht hochgeladen." >&2
     exit 1
 fi
+# Anmeldung und Ordner: ohne Netz und ohne Mailer, mit dem ganzen CGI.
+if ! python3 test/konten_pruefen.py | tail -2; then
+    echo "  Pruefungen der Anmeldung fehlgeschlagen - nicht hochgeladen." >&2
+    exit 1
+fi
 if [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
     if ! python3 test/testlauf.py | tail -3; then
         echo "  Pruefungen der Seite fehlgeschlagen - nicht hochgeladen." >&2
@@ -92,6 +97,8 @@ cp deploy/www2/xtb.cgi    "$STAGE/"
 # statt eine zweite Kopie zu pflegen: bra08 und www2 rechnen mit derselben
 # Datei, sonst driften Pruefungen, Grenzen und die Zwangsfeder auseinander.
 cp deploy/bra08/rechen_kern.py "$STAGE/"
+# Anmeldung und Ordner. Ein Modul wie der Kern; die .htaccess sperrt *.py.
+cp deploy/www2/konten.py "$STAGE/"
 
 say "Zu uebertragen:"
 ( cd "$STAGE" && find . -type f | sed 's|^\./|  |' | sort )
@@ -135,6 +142,26 @@ sed -i "s|__HTPASSWD__|$HOME/$WEB_DIR/.htpasswd|" .htaccess
 [ -f .htpasswd ] && chmod 644 .htpasswd
 echo "  $(find . -type f | wc -l | tr -d ' ') Dateien, $(du -sh . | cut -f1)"
 REMOTE
+
+# --- 4b. Ablage fuer Anmeldung und Ordner ------------------------------------
+# ~/molbau-daten/ liegt NICHT im Webverzeichnis: --clean raeumt dort alles
+# weg, was nicht hochgeladen wird, und das waeren die Ordner aller Nutzer.
+# Hier wird nie etwas geloescht - nur die Sperre und eine Sonde geschrieben.
+#
+# 0733: das CGI laeuft als webserv und muss darin anlegen koennen (w, x),
+# aber nicht auflisten (kein r). Was es selbst anlegt, gehoert ihm - und
+# damit, ohne cgiwrap, ebenso den CGIs der anderen Einrichtungen. Das ist
+# bekannt und so entschieden (siehe konten.py).
+say "Ablage fuer die Anmeldung (~/molbau-daten/) ..."
+DSTAGE="$(mktemp -d "${TMPDIR:-/tmp}/molbau-daten-XXXXXX")"
+aufraeumen_mit "$DSTAGE"
+sperr_htaccess "$DSTAGE"
+printf 'Wenn diese Datei abrufbar ist, greift die Sperre nicht.\n' > "$DSTAGE/sonde.txt"
+"${SSH[@]}" "${ACCOUNT}@${HOST}" "mkdir -p ~/molbau-daten"
+rsync -rlpt -e "ssh -o ControlPath=$CTL" "$DSTAGE"/ "${ACCOUNT}@${HOST}:~/molbau-daten/"
+"${SSH[@]}" "${ACCOUNT}@${HOST}" \
+    "chmod 733 ~/molbau-daten && chmod 644 ~/molbau-daten/.htaccess ~/molbau-daten/sonde.txt"
+echo "  eingerichtet (bestehende Konten und Ordner unberuehrt)"
 
 # --- 5. Von aussen pruefen ---------------------------------------------------
 # Drei Dinge muessen stimmen, und genau die werden gemessen: die Seite kommt,
@@ -194,8 +221,14 @@ nicht_abrufbar "$HOME_URL" ".molbau-passwort-hash" ".molbau-passwort" ".ssh/auth
 # xtb_kern.py steht mit auf der Liste: so hiess der Kern frueher, und eine
 # alte Kopie kann drueben liegengeblieben sein (deploy.sh raeumt nur mit
 # --clean auf). Die .htaccess sperrt inzwischen jede .py-Datei.
-nicht_abrufbar "$URL" "rechen_kern.py" "xtb_kern.py" \
+nicht_abrufbar "$URL" "rechen_kern.py" "xtb_kern.py" "konten.py" \
     || echo "  <FilesMatch>-Block in der .htaccess pruefen (AllowOverride?)." >&2
+
+# Die Ablage dagegen ist ein Abbruchgrund: dort liegen die Dateien der
+# Nutzer und der Pfeffer. Die Sonde ist eine gewoehnliche Datei, die die
+# Punktdateisperre nicht erfasst - kommt sie, kommt auch alles andere.
+nicht_abrufbar "$HOME_URL" "molbau-daten/sonde.txt" "molbau-daten/.pfeffer" \
+    "molbau-daten/mails.json" "molbau-daten/konten/" "molbau-daten/ordner/" || exit 1
 
 # --- Rechendienst ----------------------------------------------------------
 cgicode="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${URL}xtb.cgi" || echo 000)"
@@ -252,6 +285,15 @@ fi
 xyzcode="$(hole -o /dev/null -w '%{http_code}' "${URL}beispiele/wasser.xyz" || echo 000)"
 [ "$xyzcode" = 200 ] && echo "  beispiele/ ok." \
                      || echo "  beispiele/ liefert HTTP $xyzcode (nicht kritisch)."
+
+# Anmeldung: ob das CGI die Ablage findet. Ohne Passwort zu haben.
+kauskunft="$(curl -sS -m 20 -X POST -H 'Content-Type: application/json' \
+    -d '{"aktion":"konten_auskunft"}' "${URL}xtb.cgi" || echo '')"
+case "$kauskunft" in
+    *'"konten": true'*)  echo "  Anmeldung: eingerichtet." ;;
+    *'"konten": false'*) echo "  Anmeldung: das CGI findet ~/molbau-daten/ nicht." >&2 ;;
+    *) echo "  Anmeldung: unerwartete Antwort: ${kauskunft:0:200}" >&2 ;;
+esac
 
 say "Fertig: ${URL}"
 echo "Kein Neustart notwendig - die Seite ist statisch."
