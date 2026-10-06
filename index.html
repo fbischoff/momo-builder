@@ -495,9 +495,11 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <h2>Molekuel</h2>
                 <div class="feldzeile">
                     <label for="ladung">Ladung</label>
-                    <input type="number" id="ladung" value="0" step="1">
-                    <label for="multiplizitaet" style="width:auto">Multiplizitaet</label>
-                    <input type="number" id="multiplizitaet" value="1" min="1" step="1">
+                    <input type="number" id="ladung" value="0" step="1" autocomplete="off">
+                    <label for="multiplizitaet" style="width:auto"
+                           title="2S+1: 1 ist der geschlossenschalige Singulett, 2 ein Dublett, 3 ein Triplett">Multiplizitaet</label>
+                    <input type="number" id="multiplizitaet" value="1" min="1" step="1" autocomplete="off"
+                           title="1 = geschlossenschalig (keine ungepaarten Elektronen)">
                 </div>
             </div>
 
@@ -5737,6 +5739,11 @@ function rechnerZuruecksetzen() {
     aus.value = "kraftfeld";
     document.getElementById("rechnerLoesung").value = "";
     document.getElementById("pm6Uhf").checked = false;
+    // Ladung und Multiplizitaet ebenso: ein wiederhergestelltes Triplett
+    // rechnete still offenschalig weiter. Beim Start ist das Molekuel leer,
+    // die Voreinstellung also richtig - 1 heisst geschlossenschalig.
+    document.getElementById("ladung").value = "0";
+    document.getElementById("multiplizitaet").value = "1";
     rechner.bereit = false;
     rechner.passwort = document.getElementById("dienstPasswort").value;
     var url = document.getElementById("dienstUrl").value.trim();

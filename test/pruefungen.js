@@ -1151,7 +1151,18 @@ block("Methodenwahl", function () {
     aus.value = "pm6";                                  // wie wiederhergestellt
     document.getElementById("rechnerLoesung").value = "wasser";
     document.getElementById("pm6Uhf").checked = true;
+    document.getElementById("ladung").value = "-1";
+    document.getElementById("multiplizitaet").value = "3";
     M._rechnerZuruecksetzen();
+    pruef("Zuruecksetzen stellt Ladung 0 und Multiplizitaet 1 (geschlossenschalig)",
+          document.getElementById("ladung").value === "0" &&
+          document.getElementById("multiplizitaet").value === "1" &&
+          M._auftragKopf("sp").uhf === 0,
+          document.getElementById("ladung").value + " / " +
+          document.getElementById("multiplizitaet").value);
+    pruef("der Browser soll Ladung und Multiplizitaet nicht wiederherstellen",
+          document.getElementById("ladung").getAttribute("autocomplete") === "off" &&
+          document.getElementById("multiplizitaet").getAttribute("autocomplete") === "off");
     pruef("Zuruecksetzen bringt Auswahl und Zustand zusammen auf das Kraftfeld",
           aus.value === "kraftfeld" && M._rechner().art === "kraftfeld" &&
           document.getElementById("dienstFelder").style.display === "none" &&
