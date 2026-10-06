@@ -1393,6 +1393,42 @@ block("dE/dq beim Winkelscan", function () {
           sc.punkte[0].dEdq.toFixed(3) + " ... " + sc.punkte[sc.punkte.length - 1].dEdq.toFixed(3));
 });
 
+// Ausgabe: die 3D-Ansicht als Bild samt Symbolen, und ein Weg nach draussen
+// fuer alle Exportknoepfe - Download, oder die Ablage, wenn eine gesetzt ist.
+block("Ausgabe", function () {
+    M.laden("3\n\nO 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n");
+    var schalter = document.getElementById("symbole");
+    function bildDaten() {
+        var c = M._ansichtAlsLeinwand();
+        return { c: c, d: c.getContext("2d").getImageData(0, 0, c.width, c.height).data };
+    }
+    schalter.checked = true; M._symboleZeichnen();
+    var mit = bildDaten();
+    var gl = document.querySelector("#ansicht canvas");
+    pruef("Bild hat die Pixelgroesse der Ansicht",
+          mit.c.width === gl.width && mit.c.height === gl.height, mit.c.width + "x" + mit.c.height);
+    // Hintergrund e8ecf0; das Molekuel muss davon abweichen.
+    var anders = 0;
+    for (var i = 0; i < mit.d.length; i += 4) {
+        if (Math.abs(mit.d[i] - 0xe8) + Math.abs(mit.d[i+1] - 0xec) + Math.abs(mit.d[i+2] - 0xf0) > 30) anders++;
+    }
+    pruef("das Molekuel ist im Bild", anders > 500, anders + " Pixel weichen vom Hintergrund ab");
+    schalter.checked = false; M._symboleZeichnen();
+    var ohne = bildDaten();
+    var unterschied = 0;
+    for (i = 0; i < mit.d.length; i += 4) if (mit.d[i] !== ohne.d[i]) unterschied++;
+    pruef("die Symbole kommen mit ins Bild", unterschied > 50, unterschied + " Pixel anders");
+    schalter.checked = true; M._symboleZeichnen();
+
+    var abgelegt = [];
+    M._ablageSetzen(function (name, blob) { abgelegt.push([name, blob.size]); return Promise.resolve(); });
+    document.getElementById("btnXyz").click();
+    pruef("mit Ablage geht XYZ speichern dorthin, nicht in den Download",
+          abgelegt.length === 1 && /\.xyz$/.test(abgelegt[0][0]) && abgelegt[0][1] > 20,
+          JSON.stringify(abgelegt));
+    M._ablageSetzen(null);
+});
+
 // Elementsymbole im Bild: ein Knoten je Atom, mit dem Schalter weg, und sie
 // folgen den Netzen - also auch einer Schwingung, die die Atome nicht anfasst.
 block("Elementsymbole", function () {

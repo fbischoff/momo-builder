@@ -528,6 +528,7 @@ kbd { background: #eef1f4; border: 1px solid #ccd2d8; border-bottom-width: 2px;
                 <div class="knopfreihe">
                     <button id="btnLaden">XYZ laden</button>
                     <button id="btnXyz">XYZ speichern</button>
+                    <button id="btnAnsichtPng" title="Die 3D-Ansicht, wie sie gerade aussieht, samt Symbolen und Etiketten">Bild als PNG</button>
                 </div>
             </div>
 
@@ -3600,8 +3601,10 @@ function multiplizitaet(){ return Math.max(1, parseInt(document.getElementById("
 
 // Herunterladen ohne fetch: Blob plus ein unsichtbarer Verweis. fetch und
 // XMLHttpRequest sind unter file:// gesperrt, deshalb geht es nur so.
+// inhalt ist Text oder schon ein Blob (ein PNG).
 function herunterladen(dateiname, inhalt) {
-    var blob = new Blob([inhalt], { type: "text/plain;charset=utf-8" });
+    var blob = inhalt instanceof Blob ? inhalt
+             : new Blob([inhalt], { type: "text/plain;charset=utf-8" });
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url; a.download = dateiname;
@@ -3610,6 +3613,77 @@ function herunterladen(dateiname, inhalt) {
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     melde(dateiname + " gespeichert");
+}
+
+// Der eine Weg nach draussen fuer alles, was die Seite erzeugt. Ohne
+// Anmeldung ist das der Download; ist eine Ablage gesetzt (der eigene Ordner
+// auf dem Server), geht die Datei dorthin. So muss kein Exportknopf wissen,
+// wohin - und die Seite bleibt auch unter file:// vollstaendig.
+var ablage = null;          // function (name, blob) -> Promise, oder null
+
+function ausgeben(dateiname, inhalt) {
+    if (!ablage) { herunterladen(dateiname, inhalt); return; }
+    var blob = inhalt instanceof Blob ? inhalt
+             : new Blob([inhalt], { type: "text/plain;charset=utf-8" });
+    var unterwegs;
+    try { unterwegs = Promise.resolve(ablage(dateiname, blob)); }
+    catch (e) { unterwegs = Promise.reject(e); }
+    unterwegs
+        .then(function () { melde(dateiname + " im eigenen Ordner abgelegt"); })
+        .catch(function (e) { melde(dateiname + " nicht abgelegt: " + e.message, true); });
+}
+
+// Leinwand als PNG-Blob. Ein Rueckruf, weil toBlob nur so liefert.
+function leinwandAlsPng(lein, rueck) {
+    if (!lein.toBlob) { melde("Dieser Browser kann die Leinwand nicht als PNG speichern.", true); return; }
+    lein.toBlob(function (blob) {
+        if (!blob) { melde("PNG konnte nicht erzeugt werden.", true); return; }
+        rueck(blob);
+    }, "image/png");
+}
+
+// Die 3D-Ansicht als Bild, samt Symbolen und Etiketten. Die sind HTML ueber
+// der Leinwand und kaemen mit einem blossen toBlob() nicht mit; sie werden
+// deshalb in eine 2D-Leinwand nachgezeichnet, an derselben Stelle, in
+// derselben Schrift. Gerendert wird unmittelbar davor im selben Takt - dann
+// ist der WebGL-Puffer noch gefuellt, und preserveDrawingBuffer (das jedes
+// Bild verlangsamt) braucht es nicht.
+function ansichtAlsLeinwand() {
+    var gl = renderer.domElement;
+    renderer.render(szene, kamera);
+    var aus = document.createElement("canvas");
+    aus.width = gl.width; aus.height = gl.height;
+    var c = aus.getContext("2d");
+    c.drawImage(gl, 0, 0);
+
+    var r = gl.getBoundingClientRect();
+    var k = r.width ? gl.width / r.width : 1;
+    var knoten = Array.prototype.slice.call(
+        document.querySelectorAll("#symbolEbene .sym, #etiketten > *"));
+    knoten.forEach(function (d) {
+        if (d.style.display === "none" || !d.textContent) return;
+        var e = d.getBoundingClientRect();
+        if (!e.width || !e.height) return;
+        var st = getComputedStyle(d);
+        var mx = (e.left + e.width / 2 - r.left) * k, my = (e.top + e.height / 2 - r.top) * k;
+        c.save();
+        c.font = st.fontWeight + " " + (parseFloat(st.fontSize) * k) + "px " + st.fontFamily;
+        c.textAlign = "center"; c.textBaseline = "middle";
+        var hg = st.backgroundColor;
+        if (hg && hg !== "transparent" && !/rgba\(\s*0,\s*0,\s*0,\s*0\s*\)/.test(hg)) {
+            c.fillStyle = hg;
+            c.fillRect((e.left - r.left) * k, (e.top - r.top) * k, e.width * k, e.height * k);
+        }
+        if (st.textShadow && st.textShadow !== "none") {
+            // Der weisse Saum der Symbole
+            c.lineWidth = 3 * k; c.strokeStyle = "#ffffff"; c.lineJoin = "round";
+            c.strokeText(d.textContent, mx, my);
+        }
+        c.fillStyle = st.color;
+        c.fillText(d.textContent, mx, my);
+        c.restore();
+    });
+    return aus;
 }
 
 function basisName() {
@@ -5705,8 +5779,13 @@ an("dateiwahl", "change", function (ev) {
 });
 an("btnXyz", "click", function () {
     if (!molekuel.atome.length) { melde("Nichts zu speichern.", true); return; }
-    herunterladen(basisName() + ".xyz",
+    ausgeben(basisName() + ".xyz",
         xyzSchreiben("erzeugt vom Molekuelbaukasten"));
+});
+an("btnAnsichtPng", "click", function () {
+    if (!molekuel.atome.length) { melde("Nichts zu zeigen.", true); return; }
+    var name = basisName() + ".png";
+    leinwandAlsPng(ansichtAlsLeinwand(), function (blob) { ausgeben(name, blob); });
 });
 // --- Messen, Zwaenge, Scan ---
 an("btnMessSetzen", "click", function () {
@@ -5749,30 +5828,18 @@ an("btnScan", "click", function () {
 an("btnGraphPng", "click", function () {
     var lein = document.getElementById("graph");
     var name = (schwingungen ? "spektrum" : letzterScan ? "scan" : "energieverlauf") + ".png";
-    if (lein.toBlob) {
-        lein.toBlob(function (blob) {
-            if (!blob) { melde("PNG konnte nicht erzeugt werden.", true); return; }
-            var url = URL.createObjectURL(blob);
-            var a = document.createElement("a");
-            a.href = url; a.download = name;
-            document.body.appendChild(a); a.click(); document.body.removeChild(a);
-            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-            melde(name + " gespeichert");
-        }, "image/png");
-    } else {
-        melde("Dieser Browser kann die Leinwand nicht als PNG speichern.", true);
-    }
+    leinwandAlsPng(lein, function (blob) { ausgeben(name, blob); });
 });
 
 an("btnCsv", "click", function () {
-    if (schwingungen) { herunterladen("schwingungen.csv", schwingungenAlsCsv()); return; }
-    if (letzterScan) { herunterladen("scan.csv", letzterScan.alsCsv()); return; }
+    if (schwingungen) { ausgeben("schwingungen.csv", schwingungenAlsCsv()); return; }
+    if (letzterScan) { ausgeben("scan.csv", letzterScan.alsCsv()); return; }
     if (letzterVerlauf && letzterVerlauf.length) {
         var z = ["schritt;E_kcal_pro_mol;" + (letzterVerlauf.kraftName ? "gradientennorm" : "maxKraft")];
         letzterVerlauf.forEach(function (p) {
             z.push(p.schritt + ";" + p.E.toFixed(6) + ";" + (isNaN(p.maxKraft) ? "" : p.maxKraft.toFixed(6)));
         });
-        herunterladen("energieverlauf.csv", z.join("\n") + "\n");
+        ausgeben("energieverlauf.csv", z.join("\n") + "\n");
         return;
     }
     melde("Noch nichts aufgezeichnet.", true);
@@ -5781,12 +5848,12 @@ an("btnCsv", "click", function () {
 an("btnTraj", "click", function () {
     if (schwingungen) {
         if (gewaehlterPunkt < 0) { melde("Erst eine Schwingung waehlen.", true); return; }
-        herunterladen("schwingung_" + (gewaehlterPunkt + 1) + ".xyz",
+        ausgeben("schwingung_" + (gewaehlterPunkt + 1) + ".xyz",
                       schwingungAlsXyz(gewaehlterPunkt));
         return;
     }
     if (!letzterScan) { melde("Erst einen Scan fahren.", true); return; }
-    herunterladen("scan_trajektorie.xyz", letzterScan.alsTrajektorie());
+    ausgeben("scan_trajektorie.xyz", letzterScan.alsTrajektorie());
 });
 
 window.addEventListener("resize", function () { graphZeichnen(); });
@@ -6068,6 +6135,8 @@ window.molbau = {
     _methodenListeAuffrischen: methodenListeAuffrischen,
     _rechnerZuruecksetzen: rechnerZuruecksetzen,
     _symboleZeichnen: symboleZeichnen,
+    _ansichtAlsLeinwand: ansichtAlsLeinwand,
+    _ablageSetzen: function (f) { ablage = f; },
     _steigungAusKurve: steigungAusKurve,
     _scheitelSuchen: scheitelSuchen,
     _positionenAktualisieren: positionenAktualisieren,
