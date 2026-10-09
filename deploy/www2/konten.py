@@ -220,7 +220,7 @@ class Konten:
         konto["letzte_mail"] = t
 
         text = ("Ihr Passwort fuer den Molekuelbaukasten:\n\n    %s\n\n"
-                "Anmelden mit dieser Adresse und dem Passwort%s.\n\n"
+                "Anmelden mit dieser Adresse und dem Passwort%s\n\n"
                 "Ein frueheres Passwort gilt weiter, bis Sie dieses benutzen.\n"
                 "Haben Sie keines angefordert, koennen Sie diese Mail einfach\n"
                 "loeschen - ohne Anmeldung geschieht nichts.\n\n"
@@ -228,7 +228,7 @@ class Konten:
                 "Pruefwert daraus. Konto und Ordner werden geloescht, wenn\n"
                 "sie %d Tage nicht benutzt wurden.\n\n"
                 "(automatisch verschickt - bitte nicht antworten)\n"
-                % (passwort, (" unter\n" + seite) if seite else "", UNGESEHEN_TAGE))
+                % (passwort, (" unter\n\n    " + seite) if seite else ".", UNGESEHEN_TAGE))
         # Erst verschicken, dann speichern: scheitert die Mail, bleibt das
         # Konto, wie es war, und die Pause beginnt nicht.
         self.mailer(a, "Molekuelbaukasten: Ihr Passwort", text, self.von)
